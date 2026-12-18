@@ -629,7 +629,10 @@ class BihrWI_CLI_Commands {
 
             $run_start = microtime( true );
             $remaining = $sync->download_pending_images_parallel( $batch, $concurrent );
-            $done_this_run = $pending - $remaining;
+            if ( $loop_all && $remaining >= $pending ) {
+                WP_CLI::error( 'La file ne diminue pas. Vérifiez les journaux BIHR avant de relancer le téléchargement.' );
+            }
+            $done_this_run = max( 0, $pending - $remaining );
             $total_processed += $done_this_run;
 
             WP_CLI::log( sprintf(

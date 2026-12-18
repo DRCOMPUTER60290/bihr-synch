@@ -1,4 +1,4 @@
-﻿<?php
+<?php
 if ( ! defined( 'ABSPATH' ) ) {
     exit;
 }
@@ -981,19 +981,7 @@ class BihrWI_Product_Sync {
         ) );
 
         foreach ( $post_ids as $post_id ) {
-            $post_id   = (int) $post_id;
-            $image_url = get_post_meta( $post_id, '_bihr_pending_image_url', true );
-            if ( empty( $image_url ) ) {
-                delete_post_meta( $post_id, '_bihr_pending_image_url' );
-                continue;
-            }
-
-            $attachment_id = $this->download_and_attach_image( $image_url, $post_id );
-            if ( $attachment_id ) {
-                // set_post_thumbnail est plus léger que wc_get_product()->save()
-                set_post_thumbnail( $post_id, $attachment_id );
-            }
-            delete_post_meta( $post_id, '_bihr_pending_image_url' );
+            $this->process_pending_image( (int) $post_id );
         }
 
         // COUNT direct : évite le get_posts(posts_per_page=-1) qui chargeait tous les IDs
@@ -1060,7 +1048,9 @@ class BihrWI_Product_Sync {
         foreach ( $pending_map as $post_id => $image_url ) {
             if ( isset( $existing_map[ $image_url ] ) ) {
                 set_post_thumbnail( $post_id, $existing_map[ $image_url ] );
-                delete_post_meta( $post_id, '_bihr_pending_image_url' );
+                if ( (int) get_post_thumbnail_id( $post_id ) === $existing_map[ $image_url ] ) {
+                    delete_post_meta( $post_id, '_bihr_pending_image_url' );
+                }
                 continue;
             }
 
@@ -1154,8 +1144,6 @@ class BihrWI_Product_Sync {
                     }
                 }
 
-                delete_post_meta( $item['post_id'], '_bihr_pending_image_url' );
-
                 $file_array = array(
                     'name'     => $filename,
                     'tmp_name' => $tmp,
@@ -1175,7 +1163,10 @@ class BihrWI_Product_Sync {
 
                 set_post_thumbnail( $item['post_id'], $attachment_id );
                 update_post_meta( $attachment_id, '_bihr_image_source', esc_url_raw( $item['image_url'] ) );
-                $processed++;
+                if ( (int) get_post_thumbnail_id( $item['post_id'] ) === (int) $attachment_id ) {
+                    delete_post_meta( $item['post_id'], '_bihr_pending_image_url' );
+                    $processed++;
+                }
             }
 
             curl_multi_close( $mh );
@@ -1275,18 +1266,17 @@ class BihrWI_Product_Sync {
      */
     public function process_pending_image( int $post_id ): bool {
         $image_url = get_post_meta( $post_id, '_bihr_pending_image_url', true );
-        if ( empty( $image_url ) ) {
-            delete_post_meta( $post_id, '_bihr_pending_image_url' );
+        if ( empty( $image_url ) || ! get_post( $post_id ) ) {
             return false;
         }
 
         $attachment_id = $this->download_and_attach_image( $image_url, $post_id );
-        if ( $attachment_id ) {
-            set_post_thumbnail( $post_id, $attachment_id );
+        if ( ! $attachment_id || get_post_meta( $post_id, '_bihr_pending_image_url', true ) !== $image_url ) {
+            return false;
         }
-        delete_post_meta( $post_id, '_bihr_pending_image_url' );
-
-        return (bool) $attachment_id;
+        set_post_thumbnail( $post_id, $attachment_id );
+        return (int) get_post_thumbnail_id( $post_id ) === (int) $attachment_id
+            && delete_post_meta( $post_id, '_bihr_pending_image_url', $image_url );
     }
 
     /**
@@ -1307,14 +1297,13 @@ class BihrWI_Product_Sync {
 
         // Vérifie si on a déjà une image avec cette URL (évite les doublons)
         $existing_id = $this->find_existing_attachment_by_url( $image_url );
-        if ( $existing_id ) {
+        if ( $existing_id && wp_attachment_is_image( $existing_id ) ) {
             $this->logger->log( 'Image déjà présente (attachment_id=' . $existing_id . ').' );
-            set_post_thumbnail( $post_id, $existing_id );
             return $existing_id;
         }
 
         // Télécharge l'image avec media_sideload_image
-        $tmp = download_url( $image_url );
+        $tmp = download_url( $image_url, 20 );
 
         if ( is_wp_error( $tmp ) ) {
             $this->logger->log( 'Erreur download_url : ' . $tmp->get_error_message() );

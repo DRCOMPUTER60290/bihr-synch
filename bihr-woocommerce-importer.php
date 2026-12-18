@@ -108,6 +108,8 @@ require_once BIHRWI_PLUGIN_DIR . 'includes/class-bihr-rate-limiter.php';
 require_once BIHRWI_PLUGIN_DIR . 'includes/class-bihr-csv-parser.php';
 require_once BIHRWI_PLUGIN_DIR . 'admin/class-bihr-admin-category-ajax.php';
 require_once BIHRWI_PLUGIN_DIR . 'admin/class-bihr-admin.php';
+require_once BIHRWI_PLUGIN_DIR . 'includes/class-bihr-image-queue.php';
+add_action( BihrWI_Image_Queue::HOOK, array( 'BihrWI_Image_Queue', 'cron' ) );
 require_once BIHRWI_PLUGIN_DIR . 'admin/class-bihr-tools.php';
 require_once BIHRWI_PLUGIN_DIR . 'includes/class-bihr-rest-controller.php';
 require_once BIHRWI_PLUGIN_DIR . 'includes/class-bihr-schema.php';

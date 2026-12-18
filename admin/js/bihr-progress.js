@@ -95,7 +95,7 @@ jQuery(document).ready(function($) {
     // BOUTONS D'ARRÊT
     // ============================================
 
-    $('#bihr-stop-import, #bihr-stop-images').on('click', function(e) {
+    $('#bihr-stop-import').on('click', function(e) {
         e.preventDefault();
         stopImport = true;
 
@@ -176,11 +176,8 @@ jQuery(document).ready(function($) {
 
                 if (!$('#bihr-skip-images').is(':checked')) {
                     var $imageContainer = $('#bihr-image-progress');
-                    var $imageBar = $('#bihr-image-progress-bar');
-                    var $imageText = $('#bihr-image-progress-text');
-                    var $imageDetails = $('#bihr-image-progress-details');
 
-                    chainImageDownloadAfterImport($imageContainer, $imageBar, $imageText, $imageDetails, function() {
+                    chainImageDownloadAfterImport($imageContainer, function() {
                         setTimeout(reenableButtons, 2000);
                     });
                 } else {
@@ -397,11 +394,8 @@ jQuery(document).ready(function($) {
                             // Lancer le téléchargement des images si nécessaire
                             if (!$('#bihr-skip-images').is(':checked')) {
                                 var $imageContainer = $('#bihr-image-progress');
-                                var $imageBar = $('#bihr-image-progress-bar');
-                                var $imageText = $('#bihr-image-progress-text');
-                                var $imageDetails = $('#bihr-image-progress-details');
 
-                                chainImageDownloadAfterImport($imageContainer, $imageBar, $imageText, $imageDetails, function() {
+                                chainImageDownloadAfterImport($imageContainer, function() {
                                     setTimeout(function() {
                                         $('#bihr-import-selected, #bihr-import-all-filtered, #bihr-select-all, #bihr-deselect-all').prop('disabled', false);
                                         $('.bihr-product-checkbox').prop('disabled', false);
@@ -541,220 +535,128 @@ jQuery(document).ready(function($) {
     // TÉLÉCHARGEMENT DES IMAGES EN ATTENTE (background + progress bar)
     // ============================================
 
-    var imgDlRunning  = false;
-    var imgDlStopping = false;
+    // Une seule boucle pour le bandeau et la fin d'import.
+    var imageSession = 0;
+    var afterImages;
+    var $imageStop = $('#bihr-stop-image-download, #bihr-stop-images');
+    var $imageNote = $('#bihr-img-dl-note, #bihr-image-progress-details');
+    var $imageLabel = $('#bihr-img-dl-label, #bihr-image-progress-text').attr('aria-live', 'polite');
 
-    function imgDlShowProgress() {
-        $('#bihr-img-dl-idle').hide();
-        $('#bihr-img-dl-progress').show();
+    function imageRequest(action) {
+        return $.ajax({
+            url: ajaxurl, type: 'POST', dataType: 'json', timeout: 60000,
+            data: { action: 'bihrwi_' + action, nonce: bihrProgressData.nonce }
+        });
     }
 
-    function imgDlShowIdle(remaining) {
-        $('#bihr-img-dl-progress').hide();
-        $('#bihr-img-dl-idle').show();
-        if (remaining !== undefined) {
-            $('#bihr-img-dl-count').html('<strong>' + remaining + '</strong> produit(s) sans image en attente de téléchargement.');
+    function renderImages(data) {
+        var done = Math.max(0, data.done);
+        var total = done + data.remaining;
+        var pct = data.remaining ? Math.min(99, Math.floor(100 * done / total)) : 100;
+        $('#bihr-img-dl-bar, #bihr-image-progress-bar').css('width', pct + '%');
+        $('#bihr-img-dl-pct, #bihr-image-progress-bar').text(pct + '%');
+        $imageLabel.text(done.toLocaleString('fr-FR') + ' / ' + total.toLocaleString('fr-FR') +
+            ' images associées aux produits' + (data.failed ? ' · ' + data.failed + ' en erreur' : ''));
+    }
+
+    function endImages(message, retry) {
+        ++imageSession;
+        $imageStop.hide();
+        $imageNote.text(message);
+        $('#bihr-img-dl-count').text('');
+        $('#bihr-img-dl-idle').toggle(retry);
+        $('#bihr-download-pending-images').text('Reprendre le téléchargement');
+        if (retry && !$('#bihr-img-dl-idle').length) {
+            $('<button type="button" class="button">Reprendre le téléchargement</button>')
+                .appendTo('#bihr-image-progress-details').on('click', startImages);
+        }
+        if (afterImages) {
+            afterImages();
+            afterImages = null;
         }
     }
 
-    function imgDlUpdateBar(remaining, total) {
-        if (!total || total <= 0) return;
-        var done = total - remaining;
-        var pct  = Math.min(100, Math.round((done / total) * 100));
-        $('#bihr-img-dl-bar').css('width', pct + '%');
-        $('#bihr-img-dl-pct').text(pct + '%');
-        $('#bihr-img-dl-label').text(done.toLocaleString('fr-FR') + ' / ' + total.toLocaleString('fr-FR') + ' images téléchargées');
-    }
+    function startImages(event, resume) {
+        if (event) event.preventDefault();
+        var session = ++imageSession;
+        $('#bihr-img-dl-idle').hide();
+        $('#bihr-pending-images-banner, #bihr-img-dl-progress').show();
+        $imageStop.show().prop('disabled', false);
+        $imageNote.text('Le téléchargement continue en arrière-plan avec WP-Cron.');
+        $imageLabel.text('Lecture de la file…');
 
-    function imgDlFinished() {
-        imgDlRunning = false;
-        $('#bihr-img-dl-bar').css('width', '100%');
-        $('#bihr-img-dl-pct').text('100%');
-        $('#bihr-img-dl-label').html('<strong style="color:#2e7d32;">✓ Toutes les images ont été téléchargées !</strong>');
-        $('#bihr-stop-image-download').hide();
-        $('#bihr-img-dl-note').hide();
-        setTimeout(function() { $('#bihr-pending-images-banner').slideUp(); }, 3000);
-    }
-
-    function imgDlLoop(total) {
-        if (imgDlStopping || !imgDlRunning) return;
-
-        $.ajax({
-            url: ajaxurl,
-            type: 'POST',
-            data: { action: 'bihrwi_download_pending_images', nonce: bihrProgressData.nonce },
-            timeout: 120000,
-            success: function(resp) {
-                if (imgDlStopping || !imgDlRunning) return;
-                if (resp.success) {
-                    var remaining = resp.data.remaining;
-                    imgDlUpdateBar(remaining, total);
-                    if (remaining > 0) {
-                        setTimeout(function() { imgDlLoop(total); }, 500);
-                    } else {
-                        imgDlFinished();
-                    }
+        function step(action, retries) {
+            if (session !== imageSession) return;
+            function error() {
+                if (session !== imageSession) return;
+                if (retries >= 3) {
+                    endImages('Suivi interrompu. Vérifiez la connexion et les journaux BIHR.', true);
+                    return;
                 }
-            },
-            error: function() {
-                if (imgDlStopping || !imgDlRunning) return;
-                // Pause 5s puis relance (erreur réseau temporaire)
-                setTimeout(function() { imgDlLoop(total); }, 5000);
+                $imageNote.text('Connexion interrompue, nouvelle tentative…');
+                setTimeout(function() { step(action, retries + 1); }, 3000);
             }
-        });
+            // Les lots lents publient leur progression après chaque produit.
+            var pending = true;
+            function poll() {
+                if (!pending || session !== imageSession) return;
+                imageRequest('image_download_status').done(function(resp) {
+                    if (pending && session === imageSession && resp.success) renderImages(resp.data);
+                }).always(function() {
+                    if (pending && session === imageSession) setTimeout(poll, 2000);
+                });
+            }
+            if (action === 'download_pending_images') setTimeout(poll, 2000);
+            imageRequest(action).always(function() { pending = false; }).done(function(resp) {
+                if (session !== imageSession) return;
+                if (!resp.success) return error();
+                var data = resp.data;
+                if (data.busy) {
+                    renderImages(data);
+                    setTimeout(function() { step(action, 0); }, 1500);
+                    return;
+                }
+                renderImages(data);
+                if (!data.remaining) return endImages('Terminé. Aucune image en attente.', false);
+                if (data.stopped) return endImages('Téléchargement suspendu.', true);
+                if (!data.started) {
+                    return endImages(data.remaining + ' image(s) restent en attente. Consultez les journaux BIHR puis réessayez.', true);
+                }
+                $imageNote.text(data.remaining.toLocaleString('fr-FR') + ' en attente · Traitement en arrière-plan avec WP-Cron.');
+                setTimeout(function() { step('download_pending_images', 0); }, 250);
+            }).fail(error);
+        }
+        step(resume ? 'download_pending_images' : 'start_image_download_bg', 0);
     }
 
-    // Démarrer le téléchargement (bouton)
-    $(document).on('click', '#bihr-download-pending-images', function(e) {
-        e.preventDefault();
-        imgDlStopping = false;
-        imgDlRunning  = true;
-        imgDlShowProgress();
-        $('#bihr-img-dl-label').text('Démarrage…');
-        $('#bihr-stop-image-download').show();
-        $('#bihr-img-dl-note').show();
-
-        // Lance le cron de secours + récupère le total
-        $.ajax({
-            url: ajaxurl,
-            type: 'POST',
-            data: { action: 'bihrwi_start_image_download_bg', nonce: bihrProgressData.nonce },
-            success: function(resp) {
-                if (resp.success) {
-                    var total = resp.data.total || resp.data.remaining;
-                    if (total === 0) { imgDlFinished(); return; }
-                    imgDlUpdateBar(resp.data.remaining, total);
-                    imgDlLoop(total);
-                }
-            }
+    $('#bihr-download-pending-images').on('click', startImages);
+    $imageStop.on('click', function(event) {
+        event.preventDefault();
+        var session = ++imageSession;
+        $imageStop.prop('disabled', true);
+        $imageNote.text('Arrêt en cours…');
+        imageRequest('stop_image_download_bg').always(function(resp) {
+            if (session !== imageSession) return;
+            endImages(resp.success ? 'Arrêt demandé. Le lot en cours peut se terminer.' : 'Arrêt non confirmé. Vérifiez la connexion.', true);
         });
     });
 
-    // Bouton stop
-    $(document).on('click', '#bihr-stop-image-download', function(e) {
-        e.preventDefault();
-        imgDlStopping = true;
-        imgDlRunning  = false;
-        $(this).prop('disabled', true).text('Arrêt en cours…');
-
-        $.ajax({
-            url: ajaxurl,
-            type: 'POST',
-            data: { action: 'bihrwi_stop_image_download_bg', nonce: bihrProgressData.nonce },
-            complete: function() {
-                imgDlShowIdle();
-                $('#bihr-stop-image-download').prop('disabled', false)
-                    .html('<span class="dashicons dashicons-controls-pause" style="vertical-align:middle;"></span> Arrêter');
-                $('#bihr-img-dl-label').html('<span style="color:#d63638;">⏹ Arrêté — reprenez quand vous voulez.</span>');
-            }
-        });
-    });
-
-    // À l'ouverture de la page : reprise automatique si téléchargement en cours
     if ($('#bihr-pending-images-banner').length) {
-        $.ajax({
-            url: ajaxurl,
-            type: 'POST',
-            data: { action: 'bihrwi_image_download_status', nonce: bihrProgressData.nonce },
-            success: function(resp) {
-                if (!resp.success) return;
-                var d = resp.data;
-                if (d.remaining === 0) return; // Déjà terminé
-                if (d.stopped) return;          // Arrêté par l'utilisateur
-                if (!d.started) return;         // Jamais démarré sur cette session
-
-                // Un téléchargement était en cours → reprise auto
-                imgDlStopping = false;
-                imgDlRunning  = true;
-                imgDlShowProgress();
-                $('#bihr-img-dl-note').show();
-                imgDlUpdateBar(d.remaining, d.total);
-                imgDlLoop(d.total);
+        imageRequest('image_download_status').done(function(resp) {
+            if (imageSession || !resp.success) return;
+            var data = resp.data;
+            if (data.started && !data.stopped && data.remaining) {
+                startImages(null, true);
+                renderImages(data);
             }
+            else if (!data.remaining) $('#bihr-pending-images-banner').hide();
         });
     }
 
-    // ============================================
-    // TÉLÉCHARGEMENT DES IMAGES AVEC BARRE DE PROGRESSION (auto après import)
-    // ============================================
-
-    function chainImageDownloadAfterImport($imageContainer, $imageBar, $imageText, $imageDetails, afterComplete) {
-        stopImport = false;
-        $imageContainer.show();
-        $('#bihr-stop-images').show();
-        $imageBar.css('width', '0%').text('0%');
-        $imageText.text('Préparation du téléchargement des images...');
-        $imageDetails.html('');
-
-        $.ajax({
-            url: ajaxurl,
-            type: 'POST',
-            data: { action: 'bihrwi_count_pending_images', nonce: bihrProgressData.nonce },
-            success: function(response) {
-                if (response.success && response.data.count > 0) {
-                    var initialCount = response.data.count;
-                    var downloaded = 0;
-                    $imageText.text('0 / ' + initialCount + ' images téléchargées');
-
-                    function imageDownloadLoop() {
-                        if (stopImport) {
-                            $imageBar.css('width', '0%').text('0%');
-                            $imageText.html('<strong style="color: #d63638;">⏹ Téléchargement arrêté par l\'utilisateur</strong>');
-                            $imageDetails.append('<div style="color:#d63638; font-weight:bold;">Arrêté après ' + downloaded + ' / ' + initialCount + ' images.</div>');
-                            $('#bihr-stop-images').hide();
-                            if (afterComplete) afterComplete();
-                            return;
-                        }
-
-                        $.ajax({
-                            url: ajaxurl,
-                            type: 'POST',
-                            data: { action: 'bihrwi_download_pending_images', nonce: bihrProgressData.nonce },
-                            success: function(resp) {
-                                if (stopImport) return;
-                                if (resp.success) {
-                                    var remaining = resp.data.remaining;
-                                    downloaded = initialCount - remaining;
-                                    var pct = Math.round((downloaded / initialCount) * 100);
-                                    $imageBar.css('width', pct + '%').text(pct + '%');
-                                    $imageText.text(downloaded + ' / ' + initialCount + ' images téléchargées');
-
-                                    if (remaining > 0) {
-                                        setTimeout(imageDownloadLoop, 0);
-                                    } else {
-                                        $imageBar.css('width', '100%').text('100%');
-                                        $imageText.html('<strong style="color: green;">✓ Toutes les images ont été téléchargées</strong>');
-                                        $('#bihr-stop-images').hide();
-                                        if (afterComplete) afterComplete();
-                                    }
-                                } else {
-                                    $imageDetails.append('<div style="color:red;">Erreur lors du téléchargement.</div>');
-                                    if (afterComplete) afterComplete();
-                                }
-                            },
-                            error: function() {
-                                $imageDetails.append('<div style="color:red;">Erreur de connexion, nouvelle tentative...</div>');
-                                setTimeout(imageDownloadLoop, 2000);
-                            }
-                        });
-                    }
-
-                    imageDownloadLoop();
-                } else {
-                    if (response.success && response.data.count === 0) {
-                        $imageText.html('<strong>Aucune image en attente</strong>');
-                        $('#bihr-stop-images').hide();
-                    } else {
-                        $imageText.html('<span style="color:red;">Erreur lors du comptage des images</span>');
-                    }
-                    if (afterComplete) afterComplete();
-                }
-            },
-            error: function() {
-                $imageText.html('<span style="color:red;">Erreur lors du comptage des images</span>');
-                if (afterComplete) afterComplete();
-            }
-        });
+    function chainImageDownloadAfterImport($container, afterComplete) {
+        afterImages = afterComplete;
+        $container.show();
+        startImages();
     }
 
     // ============================================

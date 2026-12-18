@@ -96,7 +96,6 @@ class BihrWI_Admin {
         // Cron produits (skip images)
         add_action( 'bihrwi_mass_import_event', array( $this, 'run_mass_import_batch' ) );
         // Cron images séparé, throttlé pour o2switch mutualisé
-        add_action( 'bihrwi_mass_image_event', array( $this, 'run_mass_image_batch' ) );
         
         // Initialiser le WP-Cron si activé
         add_action( 'init', array( $this, 'setup_stock_sync_cron' ) );
@@ -1909,9 +1908,7 @@ class BihrWI_Admin {
             wp_send_json_error( array( 'message' => 'Permission denied.' ) );
         }
 
-        $remaining = $this->product_sync->download_pending_images_parallel( 50, 8 );
-
-        wp_send_json_success( array( 'remaining' => $remaining ) );
+        wp_send_json_success( BihrWI_Image_Queue::run() );
     }
 
     public function ajax_count_pending_images() {
@@ -1932,7 +1929,6 @@ class BihrWI_Admin {
 
     /**
      * Démarre le téléchargement des images en arrière-plan (WP-Cron).
-     * Stocke le total initial pour le calcul de la progression.
      */
     public function ajax_start_image_download_bg() {
         check_ajax_referer( 'bihrwi_ajax_nonce', 'nonce' );
@@ -1940,31 +1936,7 @@ class BihrWI_Admin {
             wp_send_json_error( array( 'message' => 'Permission denied.' ) );
         }
 
-        global $wpdb;
-        $remaining = (int) $wpdb->get_var(
-            "SELECT COUNT(DISTINCT post_id) FROM {$wpdb->postmeta} WHERE meta_key = '_bihr_pending_image_url'"
-        );
-
-        if ( 0 === $remaining ) {
-            delete_option( 'bihrwi_image_dl_total' );
-            delete_option( 'bihrwi_image_dl_stopped' );
-            wp_send_json_success( array( 'remaining' => 0, 'total' => 0 ) );
-            return;
-        }
-
-        // Enregistre le total initial (ne pas écraser si déjà en cours)
-        if ( ! get_option( 'bihrwi_image_dl_total' ) ) {
-            update_option( 'bihrwi_image_dl_total', $remaining, false );
-        }
-        delete_option( 'bihrwi_image_dl_stopped' );
-
-        // Lance le cron de secours (tourne même si la page est fermée)
-        $this->schedule_bihr_action( 'bihrwi_mass_image_event', 5 );
-
-        wp_send_json_success( array(
-            'remaining' => $remaining,
-            'total'     => (int) get_option( 'bihrwi_image_dl_total', $remaining ),
-        ) );
+        wp_send_json_success( BihrWI_Image_Queue::run( true ) );
     }
 
     /**
@@ -1976,13 +1948,7 @@ class BihrWI_Admin {
             wp_send_json_error( array( 'message' => 'Permission denied.' ) );
         }
 
-        update_option( 'bihrwi_image_dl_stopped', 1, false );
-
-        $timestamp = wp_next_scheduled( 'bihrwi_mass_image_event' );
-        if ( $timestamp ) {
-            wp_unschedule_event( $timestamp, 'bihrwi_mass_image_event' );
-        }
-
+        BihrWI_Image_Queue::stop();
         wp_send_json_success();
     }
 
@@ -1995,24 +1961,7 @@ class BihrWI_Admin {
             wp_send_json_error( array( 'message' => 'Permission denied.' ) );
         }
 
-        global $wpdb;
-        $remaining = (int) $wpdb->get_var(
-            "SELECT COUNT(DISTINCT post_id) FROM {$wpdb->postmeta} WHERE meta_key = '_bihr_pending_image_url'"
-        );
-        $total   = (int) get_option( 'bihrwi_image_dl_total', $remaining );
-        $stopped = (bool) get_option( 'bihrwi_image_dl_stopped', false );
-
-        if ( 0 === $remaining ) {
-            delete_option( 'bihrwi_image_dl_total' );
-            delete_option( 'bihrwi_image_dl_stopped' );
-        }
-
-        wp_send_json_success( array(
-            'remaining' => $remaining,
-            'total'     => $total ?: $remaining,
-            'stopped'   => $stopped,
-            'started'   => (bool) get_option( 'bihrwi_image_dl_total' ),
-        ) );
+        wp_send_json_success( BihrWI_Image_Queue::status() );
     }
 
     public function ajax_stop_mass_import() {
@@ -2725,61 +2674,14 @@ class BihrWI_Admin {
         $stats['errors']  = $errors;
         update_option( 'bihrwi_mass_import_stats', $stats );
 
+        BihrWI_Image_Queue::schedule();
+
         // Replanifier à +60s (minimum du vrai cron o2switch)
         $remaining = (int) $wpdb->get_var( "SELECT COUNT(*) FROM `{$queue_table}` WHERE status = 'pending'" );
         if ( $remaining > 0 ) {
             $this->schedule_bihr_action( 'bihrwi_mass_import_event', 60 );
         } else {
             $this->logger->log( '[Mass Import] Tous les produits ont été traités.' );
-        }
-    }
-
-    /**
-     * Tâche WP‑Cron : télécharge un lot d'images en attente (_bihr_pending_image_url).
-     *
-     * Contexte web (WP-Cron) : WP_MEMORY_LIMIT = 40MB seulement.
-     * media_handle_sideload() génère des thumbnails en mémoire → 1 image ≈ 4–8MB.
-     * On reste donc à 3 concurrent max pour ne pas dépasser 40MB.
-     * Pour aller vite, utiliser la commande WP-CLI (512MB, sans limite de temps) :
-     *   wp bihr download-images --batch=500 --concurrent=15 --all
-     */
-    public function run_mass_image_batch() {
-        global $wpdb;
-        @set_time_limit( 270 );
-
-        // Arrêt demandé par l'utilisateur
-        if ( get_option( 'bihrwi_image_dl_stopped' ) ) {
-            $this->logger->log( '[Mass Image] Arrêté par l\'utilisateur.' );
-            return;
-        }
-
-        // 3 concurrent max (contrainte mémoire web 40MB), 20 images par run
-        $batch      = 20;
-        $concurrent = 3;
-
-        $pending = (int) $wpdb->get_var( $wpdb->prepare(
-            "SELECT COUNT(DISTINCT post_id) FROM {$wpdb->postmeta} WHERE meta_key = %s",
-            '_bihr_pending_image_url'
-        ) );
-
-        if ( 0 === $pending ) {
-            $this->logger->log( '[Mass Image] Toutes les images ont été téléchargées.' );
-            delete_option( 'bihrwi_image_dl_total' );
-            delete_option( 'bihrwi_image_dl_stopped' );
-            return;
-        }
-
-        $this->logger->log( sprintf( '[Mass Image] %d en attente — traitement de %d (concurrent=%d, mémoire web 40MB)', $pending, min( $batch, $pending ), $concurrent ) );
-
-        $remaining = $this->product_sync->download_pending_images_parallel( $batch, $concurrent );
-
-        if ( $remaining > 0 ) {
-            $this->logger->log( sprintf( '[Mass Image] %d restantes — prochain run dans 30s', $remaining ) );
-            $this->schedule_bihr_action( 'bihrwi_mass_image_event', 30 );
-        } else {
-            $this->logger->log( '[Mass Image] Toutes les images téléchargées.' );
-            delete_option( 'bihrwi_image_dl_total' );
-            delete_option( 'bihrwi_image_dl_stopped' );
         }
     }
 
