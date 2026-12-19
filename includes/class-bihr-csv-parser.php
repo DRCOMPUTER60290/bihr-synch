@@ -414,23 +414,27 @@ class BihrWI_CSV_Parser {
 
         $result = array();
 
+        $cache = array();
         $count = $this->iterate_csv_rows(
             $file_path,
-            function( $row ) use ( &$result ) {
+            function( $row ) use ( &$result, &$cache ) {
                 $code = $this->get_product_code_from_row( $row );
                 if ( $code === '' ) {
                     return;
                 }
 
+                unset( $row['productcode'], $row['productid'], $row['code'] );
+                $key = serialize( $row );
+                if ( isset( $cache[ $key ] ) ) {
+                    $result[ $code ] = $cache[ $key ];
+                    return;
+                }
                 $parts = array();
-                foreach ( $row as $key => $value ) {
-                    if ( in_array( $key, array( 'productcode', 'productid', 'code' ), true ) ) {
-                        continue;
-                    }
+                foreach ( $row as $attr => $value ) {
                     if ( $value === '' ) {
                         continue;
                     }
-                    $parts[] = $key . '=' . $value;
+                    $parts[] = $attr . '=' . $value;
                 }
 
                 if ( empty( $parts ) ) {
@@ -440,6 +444,10 @@ class BihrWI_CSV_Parser {
                 $result[ $code ] = array(
                     'attributes_text' => 'Attributs Bihr : ' . implode( ' | ', $parts ),
                 );
+                if ( count( $cache ) >= 256 ) {
+                    $cache = array();
+                }
+                $cache[ $key ] = $result[ $code ];
             }
         );
 

@@ -12,7 +12,10 @@ require_once __DIR__ . '/modules/trait-catalog-storage.php';
 require_once __DIR__ . '/modules/trait-catalog-archives.php';
 require_once __DIR__ . '/modules/trait-product-pricing.php';
 
+require_once __DIR__ . '/modules/trait-delta.php';
+
 class BihrWI_Product_Sync {
+    use BihrWI_Delta;
     use BihrWI_Product_Lookup;
     use BihrWI_Product_Filters;
 
@@ -286,6 +289,8 @@ class BihrWI_Product_Sync {
             "INSERT INTO {$wpdb->postmeta} (post_id, meta_key, meta_value) VALUES {$values_ph}",
             $flat
         ) );
+
+        wp_cache_delete( $product_id_wc, 'post_meta' );
 
         // Image principale
         if ( ! empty( $row->image_url ) ) {

@@ -4,7 +4,7 @@
  * Description: Import des catalogues Bihr (Prix, Images, Attributs, Stocks) et création de produits dans votre boutique en ligne.
  * Author: DrComputer60290 - Albert Benjamin
  * Author URI: https://drcomputer60290.fr
- * Version: 2.3.0
+ * Version: 3.0.0
  * Text Domain: bihr-synch
  * Domain Path: /languages
  * License: GPLv2 or later
@@ -75,7 +75,7 @@ if ( ! function_exists( 'bwi_fs' ) ) {
     do_action( 'bwi_fs_loaded' );
 }
 // Constantes
-define( 'BIHRWI_VERSION', '2.3.0' );
+define( 'BIHRWI_VERSION', '3.0.0' );
 define( 'BIHRWI_PLUGIN_DIR', plugin_dir_path( __FILE__ ) );
 define( 'BIHRWI_PLUGIN_URL', plugin_dir_url( __FILE__ ) );
 // Une installation peut placer ses journaux hors de la racine publique.
@@ -125,6 +125,12 @@ BihrWI_Setup::register();
 require_once BIHRWI_PLUGIN_DIR . 'includes/class-bihr-image-queue.php';
 require_once BIHRWI_PLUGIN_DIR . 'includes/class-bihr-tasks.php';
 BihrWI_Tasks::register();
+require_once __DIR__ . '/includes/class-bihr-workflow.php';
+BihrWI_Workflow::register();
+if ( is_admin() ) {
+    require_once __DIR__ . '/admin/class-bihr-console.php';
+    BihrWI_Console::register();
+}
 require_once BIHRWI_PLUGIN_DIR . 'admin/class-bihr-tools.php';
 require_once BIHRWI_PLUGIN_DIR . 'includes/class-bihr-rest-controller.php';
 require_once BIHRWI_PLUGIN_DIR . 'includes/class-bihr-schema.php';

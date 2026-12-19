@@ -2,20 +2,26 @@
 
 Plugin WordPress pour la synchronisation automatique des produits BIHR avec WooCommerce.
 
+## Synchronisation 3.0
+
+Ouvrir **BIHR → Tableau de bord → Synchroniser maintenant**. Le flux Extended est lu par lots adaptatifs avec reprise. Les produits simples liés sont enregistrés dans WooCommerce si leurs tarifs ou stocks changent. Les images en attente passent ensuite par la file commune. Les nouvelles fiches et leur enrichissement IA sont facultatifs. Vérifier les marges et la sélection de catégories L1 avant d’activer la création. Une liste vide autorise toutes les catégories.
+
+Dans **Paramètres**, le mode expert rétablit les raccourcis détaillés. Le catalogue classique reste accessible par **Catalogue → Filtres et import avancé**. Les plannings historiques demeurent indépendants du lancement global. En dehors de la page, la reprise dépend de WP-Cron.
+
 ## Première configuration
 
-Avec un compte administrateur, ouvrir **BIHR → Assistant de configuration**. Les quatre étapes vérifient les prérequis, testent la connexion BIHR, règlent les stocks et récapitulent les choix. On peut quitter puis reprendre depuis le même compte WordPress. Les réglages validés s’appliquent à toute la boutique.
+Avec un compte administrateur, ouvrir **BIHR → Paramètres → Assistant de configuration**. Les quatre étapes vérifient les prérequis, testent la connexion BIHR, règlent les stocks et récapitulent les choix. On peut quitter puis reprendre depuis le même compte WordPress. Les réglages validés s’appliquent à toute la boutique.
 
 Sur une boutique déjà configurée, cette procédure est facultative. Garder le même identifiant et laisser le champ du mot de passe vide pour tester l’accès existant. Le test appelle BIHR directement, même si un jeton valide est en cache. En cas de refus, les identifiants précédents restent disponibles.
 
 Choisir **Conserver le réglage actuel** pour ne pas modifier la planification. Les options quotidiennes et hebdomadaires utilisent le fuseau de la boutique. La planification hebdomadaire démarre le dimanche. Une tâche déjà commencée peut finir après la désactivation des passages futurs.
 
-À la première connexion sans réglages de commande existants, la transmission et la validation automatiques sont désactivées. Les activer séparément dans **BIHR → Paramètres Commandes** si nécessaire. L’assistant ne déclenche aucun achat ni import.
+À la première connexion sans réglages de commande existants, la transmission et la validation automatiques sont désactivées. Les activer séparément dans **BIHR → Commandes** si nécessaire. L’assistant ne déclenche aucun achat ni import.
 
 ## 📋 Informations
 
 **Plugin:** BIHR WooCommerce Importer  
-**Version** 2.3.0
+**Version** 3.0.0
 **Auteur:** DrComputer60290 - Albert Benjamin  
 **Entreprise:** DrComputer60290  
 **Site web:** [drcomputer60290.fr](https://drcomputer60290.fr)  

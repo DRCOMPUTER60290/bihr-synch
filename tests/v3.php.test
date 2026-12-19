@@ -1,0 +1,50 @@
+<?php
+defined( 'BIHR_TEST_STORE' ) || exit;
+add_filter( 'pre_http_request', function( $pre, $args, $url ) {
+    if ( false === strpos( $url, '/Catalog/' ) ) {
+        return $pre;
+    }
+    if ( ! empty( $args['filename'] ) ) {
+        $zip = new ZipArchive();
+        $zip->open( $args['filename'], ZipArchive::CREATE | ZipArchive::OVERWRITE );
+        $zip->addFromString( 'cat-extended-full-test.csv', "PartNumber;ProductName;RetailPriceExcludingTax;StockValue;Category1;Picture1\nBIHR-TEST;Test;24,50;11;Moto;\nBIHR-NEW;Casque;40;2;Moto;https://example.org/casque.png\nBIHR-VOID;Vide;xx;?;Moto;\n" );
+        $zip->close();
+    }
+    return array( 'headers' => array(), 'body' => '{"ticketId":"abc","status":"DONE","downloadId":"def"}', 'response' => array( 'code' => 200 ) );
+}, 40, 3 );
+foreach ( array( false, true, true ) as $index => $create ) {
+    BihrWI_Workflow::tick( 'start', $create );
+    BihrWI_Workflow::tick( 'pause' );
+    do_action( BihrWI_Workflow::HOOK );
+    bihr_check( 'paused' === BihrWI_Workflow::status()['state'], 'Pause v3' );
+    BihrWI_Workflow::tick( 'resume' );
+    for ( $i = 0; $i < 15; $i++ ) {
+        do_action( BihrWI_Workflow::HOOK );
+        $j = BihrWI_Workflow::status();
+        if ( 'download' === $j['stage'] ) {
+            update_option( BihrWI_Workflow::KEY, array_merge( get_option( BihrWI_Workflow::KEY ), array( 'limit' => 1 ) ) );
+        }
+        if ( 'running' !== $j['state'] ) {
+            break;
+        }
+    }
+    bihr_check( 'done' === $j['state'] && ! $j['errors'] && 3 === $j['read'] && (int) ( 1 === $index ) === $j['created'] && (int) ( 0 === $index ) === $j['updated'], 'V3 ' . $index . json_encode( $j ) . $wpdb->last_error );
+}
+bihr_check( 11 === wc_get_product( $bad )->get_stock_quantity() && get_post_thumbnail_id( wc_get_product_id_by_sku( 'BIHR-NEW' ) ), 'Stocks et images v3' );
+BihrWI_Workflow::tick( 'start' );
+BihrWI_Workflow::tick( 'stop' );
+bihr_check( ! wp_next_scheduled( BihrWI_Workflow::HOOK ), 'Arrêt v3' );
+require_once ABSPATH . 'wp-admin/includes/plugin.php';
+require_once BIHRWI_PLUGIN_DIR . 'admin/class-bihr-console.php';
+global $submenu;
+$test_admin->register_menus();
+BihrWI_Console::menus();
+bihr_check( array_keys( BihrWI_Console::PAGES ) === array_slice( wp_list_pluck( $submenu['bihr-dashboard'], 2 ), 0, 5 ), 'Menu simplifié' );
+foreach ( array( 'bihr-dashboard' => 'Synchroniser maintenant', 'bihr-catalogue' => 'BIHR-NEW', 'bihr-sync' => 'Diagnostic WP-Cron', 'bihr-settings' => 'bihr-products' ) as $slug => $expected ) {
+    $_GET['page'] = $slug;
+    ob_start();
+    BihrWI_Console::render();
+    $html = ob_get_clean();
+    bihr_check( false !== strpos( $html, $expected ), $slug );
+}
+update_option( 'blogname', 'Tests BIHR OK' );

@@ -319,6 +319,93 @@ final class BihrWI_Product_Images {
         return $this->image_error;
     }
 
+    private $fresh_urls = array();
+    private $prefetched = array();
+    private $attachments = array();
+
+    private function normalize_url( $image_url ) {
+        $image_url = str_replace( ' ', '%20', html_entity_decode( trim( $image_url ), ENT_QUOTES, 'UTF-8' ) );
+        if ( 0 === strpos( $image_url, '//' ) ) {
+            $image_url = 'https:' . $image_url;
+        } elseif ( ! preg_match( '#^https?://#i', $image_url ) ) {
+            $image_url = rtrim( BIHRWI_IMAGE_BASE_URL, '/' ) . '/' . ltrim( $image_url, '/' );
+        }
+
+        return $image_url;
+    }
+
+    // Une lecture des URL signées et des pièces jointes pour tout le groupe.
+    public function prepare_images( $ids ) {
+        global $wpdb;
+        update_meta_cache( 'post', $ids );
+        $codes = array();
+        foreach ( $ids as $id ) {
+            $codes[ $id ] = get_post_meta( $id, '_bihr_product_code', true );
+        }
+        $marks = implode( ',', array_fill( 0, count( $ids ), '%s' ) );
+        $fresh = $wpdb->get_results( $wpdb->prepare(
+            "SELECT product_code, image_url FROM {$this->table_name} WHERE product_code IN ($marks)", array_values( $codes )
+        ), OBJECT_K );
+        $urls = array();
+        foreach ( $codes as $id => $code ) {
+            $url = trim( (string) ( $fresh[ $code ]->image_url ?? '' ) );
+            $this->fresh_urls[ $id ] = $url;
+            $urls[] = $this->normalize_url( $url ?: get_post_meta( $id, '_bihr_pending_image_url', true ) );
+        }
+        $keys = array_map( 'esc_url_raw', $urls );
+        $existing = $wpdb->get_results( $wpdb->prepare(
+            "SELECT post_id, meta_value FROM {$wpdb->postmeta} WHERE meta_key='_bihr_image_source' AND meta_value IN ($marks)", $keys
+        ) );
+        $this->attachments = array_fill_keys( $keys, 0 );
+        foreach ( $existing as $row ) {
+            $this->attachments[ $row->meta_value ] = (int) $row->post_id;
+        }
+
+        if ( ! function_exists( 'curl_multi_exec' ) || ! class_exists( 'WpOrg\Requests\Requests' )
+            || ! apply_filters( 'bihrwi_parallel_images', true )
+            || defined( 'WP_PROXY_HOST' ) || ( defined( 'WP_HTTP_BLOCK_EXTERNAL' ) && WP_HTTP_BLOCK_EXTERNAL ) ) {
+            return;
+        }
+        require_once ABSPATH . 'wp-admin/includes/file.php';
+        $requests = array();
+        foreach ( array_unique( $urls ) as $url ) {
+            if ( ! empty( $this->attachments[ esc_url_raw( $url ) ] ) || 0 !== strpos( $url, 'https://' )
+                || ! wp_http_validate_url( $url ) ) {
+                continue;
+            }
+            $requests[ $url ] = array( 'url' => $url, 'type' => 'GET', 'headers' => array(), 'data' => array() );
+        }
+        if ( count( $requests ) < 2 ) {
+            return;
+        }
+        try {
+            $responses = \WpOrg\Requests\Requests::request_multiple( $requests, array(
+                'timeout' => 10, 'connect_timeout' => 4, 'follow_redirects' => false,
+                'verify' => ABSPATH . WPINC . '/certificates/ca-bundle.crt', 'max_bytes' => 4194305,
+            ) );
+            foreach ( $responses as $url => $response ) {
+                if ( 200 === ( $response->status_code ?? 0 ) && strlen( $response->body ) <= 4194304 ) {
+                    $tmp = wp_tempnam( 'bihr' );
+                    if ( $tmp && file_put_contents( $tmp, $response->body ) === strlen( $response->body ) ) {
+                        $this->prefetched[ $url ] = $tmp;
+                    } elseif ( $tmp ) {
+                        wp_delete_file( $tmp );
+                    }
+                }
+            }
+        } catch ( Throwable $e ) {
+            // Les requêtes non abouties suivent le chemin WordPress standard.
+        }
+    }
+
+    public function __destruct() {
+        foreach ( $this->prefetched as $tmp ) {
+            if ( is_file( $tmp ) ) {
+                wp_delete_file( $tmp );
+            }
+        }
+    }
+
     public function process_pending_image( int $post_id ): bool {
         global $wpdb;
         $pending = get_post_meta( $post_id, '_bihr_pending_image_url', true );
@@ -329,9 +416,9 @@ final class BihrWI_Product_Images {
 
         // Les liens signés de la file peuvent dater d'un ancien catalogue.
         $code = get_post_meta( $post_id, '_bihr_product_code', true );
-        $fresh = $code !== '' ? $wpdb->get_var( $wpdb->prepare(
+        $fresh = $this->fresh_urls[ $post_id ] ?? ( $code !== '' ? $wpdb->get_var( $wpdb->prepare(
             "SELECT image_url FROM {$this->table_name} WHERE product_code = %s LIMIT 1", $code
-        ) ) : null;
+        ) ) : null );
         $url = trim( (string) $fresh ) ?: $pending;
         $attachment_id = $this->download_and_attach_image( $url, $post_id );
         if ( ! $attachment_id ) {
@@ -355,13 +442,7 @@ final class BihrWI_Product_Images {
      */
     public function download_and_attach_image( $image_url, $post_id ) {
 
-        $image_url = str_replace( ' ', '%20', html_entity_decode( trim( $image_url ), ENT_QUOTES, 'UTF-8' ) );
-        if ( 0 === strpos( $image_url, '//' ) ) {
-            $image_url = 'https:' . $image_url;
-        } elseif ( ! preg_match( '#^https?://#i', $image_url ) ) {
-            $image_url = rtrim( BIHRWI_IMAGE_BASE_URL, '/' ) . '/' . ltrim( $image_url, '/' );
-        }
-
+        $image_url = $this->normalize_url( $image_url );
         require_once ABSPATH . 'wp-admin/includes/image.php';
         require_once ABSPATH . 'wp-admin/includes/file.php';
         require_once ABSPATH . 'wp-admin/includes/media.php';
@@ -374,7 +455,7 @@ final class BihrWI_Product_Images {
         }
 
         // Télécharge l'image avec media_sideload_image
-        $tmp = download_url( $image_url, 20 );
+        $tmp = $this->prefetched[ $image_url ] ?? download_url( $image_url, 20 );
 
         if ( is_wp_error( $tmp ) ) {
             $data = $tmp->get_error_data();
@@ -421,6 +502,7 @@ final class BihrWI_Product_Images {
         // On stocke la source dans un meta pour éviter les doublons plus tard
         update_post_meta( $attachment_id, '_bihr_image_source', esc_url_raw( $image_url ) );
 
+        $this->attachments[ esc_url_raw( $image_url ) ] = $attachment_id;
         return $attachment_id;
     }
 
@@ -428,6 +510,9 @@ final class BihrWI_Product_Images {
      * Retrouve un attachment existant par son meta _bihr_image_source (SQL direct, sans WP_Query).
      */
     public function find_existing_attachment_by_url( $image_url ) {
+        if ( isset( $this->attachments[ esc_url_raw( $image_url ) ] ) ) {
+            return $this->attachments[ esc_url_raw( $image_url ) ];
+        }
         global $wpdb;
 
         $post_id = $wpdb->get_var( $wpdb->prepare(

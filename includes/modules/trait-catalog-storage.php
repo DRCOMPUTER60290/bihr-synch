@@ -4,7 +4,7 @@ defined( 'ABSPATH' ) || exit;
 trait BihrWI_Catalog_Storage {
     /**
      * Enregistre la fusion finale dans la table wp_bihr_products.
-     * Utilise TRUNCATE + INSERT batch pour des performances optimales.
+     * Utilise INSERT ON DUPLICATE KEY UPDATE pour des performances optimales.
      */
     protected function save_merged_products( $merged, $callback = null ) {
         global $wpdb;
@@ -136,7 +136,9 @@ trait BihrWI_Catalog_Storage {
         );
         $sql = "INSERT INTO `{$this->table_name}` ({$col_list}) VALUES " . implode( ', ', $value_strings )
              . ' ON DUPLICATE KEY UPDATE ' . implode( ', ', $update_parts );
-        $wpdb->query( $sql ); // phpcs:ignore WordPress.DB.PreparedSQL.NotPrepared — esc_sql/intval/floatval utilisés ligne par ligne, table_name = $wpdb->prefix + constante
+        if ( false === $wpdb->query( $sql ) ) {
+            throw new RuntimeException( 'Échec de l’écriture du catalogue BIHR.' );
+        } // phpcs:ignore WordPress.DB.PreparedSQL.NotPrepared — esc_sql/intval/floatval utilisés ligne par ligne, table_name = $wpdb->prefix + constante
     }
 
     /**

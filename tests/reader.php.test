@@ -1,0 +1,37 @@
+<?php
+// Test autonome, sans WordPress. Lancer en ligne de commande avec PHP.
+defined( 'ABSPATH' ) && exit;
+define( 'ABSPATH', __DIR__ );
+require dirname( __DIR__ ) . '/includes/modules/trait-catalog-reader.php';
+class BihrReaderFixture {
+    use BihrWI_Catalog_Reader { build_products_from_extended_full as public read; }
+    public $logger;
+    public function __construct() { $this->logger = $this; }
+    public function log( $message ) {}
+}
+$file = tmpfile();
+fwrite( $file, "\xEF\xBB\xBFPartNumber;ProductName;Description;StockValue;RetailPriceExcludingTax\n" );
+for ( $i = 1; $i <= 68131; ++$i ) {
+    fwrite( $file, "M$i;Casque;\"Ligne 1\nLigne 2\";" . ( $i % 2 ? '?' : '0' ) . ";35,20\n" );
+}
+fflush( $file );
+$job = array( 'files' => array( stream_get_meta_data( $file )['uri'] ), 'offset' => 0, 'bytes' => 0, 'limit' => 20 );
+$count = $batches = 0;
+while ( $job['files'] ) {
+    $rows = ( new BihrReaderFixture() )->read( '', null, $job );
+    if ( count( $rows ) > $job['limit'] || ++$batches > 500 ) {
+        throw new RuntimeException( 'Limite de lecture' );
+    }
+    foreach ( $rows as $code => $row ) {
+        ++$count;
+        if ( 'M' . $count !== $code || 35.2 !== $row['dealer_price_ht'] || ( $count % 2 ? null : 0 ) !== $row['stock_level'] ) {
+            throw new RuntimeException( 'Donnée invalide ' . $code );
+        }
+    }
+    $job['limit'] = min( 400, $job['limit'] * 2 );
+}
+if ( 68131 !== $count || $job['bytes'] !== ftell( $file ) ) {
+    throw new RuntimeException( 'Reprise incomplète' );
+}
+fclose( $file );
+echo "$count références, $batches lots OK\n";

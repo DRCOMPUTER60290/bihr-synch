@@ -258,12 +258,11 @@ trait BihrWI_Catalog_Reader {
      * Si aucun fichier n'est trouvé ou qu'aucune ligne exploitable
      * n'est présente, retourne un tableau vide.
      */
-    protected function build_products_from_extended_full( $dir, $callback = null ) {
+    protected function build_products_from_extended_full( $dir, $callback = null, &$job = null ) {
         $products = array();
 
         // Cherche les fichiers cat-extended-full-*.csv à la racine ET dans les sous-dossiers
-        $files = $this->find_files_in_dir_and_subdirs( $dir, 'cat-extended-full-*.csv' );
-
+        $files = $job ? array( $job['files'][0] ) : $this->find_files_in_dir_and_subdirs( $dir, 'cat-extended-full-*.csv' );
         if ( empty( $files ) ) {
             $this->logger->log( 'ExtendedFull Master: aucun fichier cat-extended-full-*.csv trouvé dans ' . $dir . ' (racine + sous-dossiers).' );
             return $products;
@@ -346,6 +345,10 @@ trait BihrWI_Catalog_Reader {
                 continue;
             }
 
+            if ( $job && $job['offset'] && fseek( $handle, $job['offset'] ) !== 0 ) {
+                fclose( $handle );
+                throw new RuntimeException( 'Reprise CSV impossible.' );
+            }
             while ( ( $data = fgetcsv( $handle, 0, $delimiter ) ) !== false ) {
                 if ( empty( $data ) || count( $data ) < ( $idx_partnumber + 1 ) ) {
                     continue;
@@ -378,15 +381,15 @@ trait BihrWI_Catalog_Reader {
 
                 // Prix HT (en priorité RetailPriceExcludingTax, sinon BaseDealerPriceExcludingTax)
                 $price_ht = null;
-                if ( false !== $idx_price_ht && isset( $data[ $idx_price_ht ] ) && $data[ $idx_price_ht ] !== '' ) {
+                if ( false !== $idx_price_ht && isset( $data[ $idx_price_ht ] ) && is_numeric( str_replace( ',', '.', $data[ $idx_price_ht ] ) ) ) {
                     $price_ht = (float) str_replace( ',', '.', $data[ $idx_price_ht ] );
-                } elseif ( false !== $idx_price_base && isset( $data[ $idx_price_base ] ) && $data[ $idx_price_base ] !== '' ) {
+                } elseif ( false !== $idx_price_base && isset( $data[ $idx_price_base ] ) && is_numeric( str_replace( ',', '.', $data[ $idx_price_base ] ) ) ) {
                     $price_ht = (float) str_replace( ',', '.', $data[ $idx_price_base ] );
                 }
 
                 // Stock
                 $stock_level = null;
-                if ( false !== $idx_stock && isset( $data[ $idx_stock ] ) && $data[ $idx_stock ] !== '' ) {
+                if ( false !== $idx_stock && isset( $data[ $idx_stock ] ) && preg_match( '/^\d+$/D', trim( $data[ $idx_stock ] ) ) ) {
                     $stock_level = (int) $data[ $idx_stock ];
                 }
 
@@ -419,9 +422,19 @@ trait BihrWI_Catalog_Reader {
                 );
 
                 $total_built++;
+                if ( $job && $total_built >= $job['limit'] ) {
+                    break;
+                }
             }
 
-            $file_product_count = count( $products ) - ( $total_built - 0 ); // produits ajoutés par ce fichier
+            if ( $job ) {
+                $job['bytes'] += ftell( $handle ) - $job['offset'];
+                $job['offset'] = ftell( $handle );
+                if ( feof( $handle ) ) {
+                    array_shift( $job['files'] );
+                    $job['offset'] = 0;
+                }
+            }
             fclose( $handle );
 
             if ( $callback ) {

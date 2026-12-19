@@ -3,7 +3,7 @@ Contributors: drcomputer60290
 Tags: woocommerce, bihr, synchronization, products, inventory, vehicle-compatibility
 Requires at least: 5.6
 Tested up to: 6.9
-Stable tag: 2.3.0
+Stable tag: 3.0.0
 Requires PHP: 7.4
 License: GPLv2 or later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
@@ -37,6 +37,11 @@ The plugin requires WooCommerce and is tested up to WordPress 6.9.
 The plugin uses Bihr API v2.1 endpoints for catalog management, order synchronization, and vehicle compatibility data.
 
 == Changelog ==
+
+= 3.0.0 =
+* New dashboard, catalogue search, simplified navigation and expert tools.
+* Resumable Extended CSV processing, adaptive batches and changed-only WooCommerce price and stock updates.
+* Concurrent image downloads where supported and optional delayed AI descriptions.
 
 = 1.4.0 =
 * Improved database query security and prepared statements

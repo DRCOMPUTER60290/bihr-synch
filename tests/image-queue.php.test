@@ -2,6 +2,7 @@
 // Exécuter uniquement dans une boutique de test vierge, via WordPress Playground.
 defined( 'BIHR_TEST_STORE' ) || exit;
 require_once '/wordpress/wp-load.php';
+add_filter( 'bihrwi_parallel_images', '__return_false' );
 function bihr_check( $ok, $label ) {
     if ( ! $ok ) {
         throw new RuntimeException( $label );

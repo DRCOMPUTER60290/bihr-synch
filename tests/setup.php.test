@@ -54,4 +54,3 @@ BihrWI_Setup::advance( array( 'step' => 'review', 'move' => 'back' ) );
 bihr_test_step( 'stock' );
 BihrWI_Setup::advance( array( 'step' => 'stock', 'mode' => 'manual' ) );
 bihr_check( ! wp_next_scheduled( 'bihrwi_auto_stock_sync' ), 'Arrêt de la planification' );
-update_option( 'blogname', 'Tests BIHR OK' );

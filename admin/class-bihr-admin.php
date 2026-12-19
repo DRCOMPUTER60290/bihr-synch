@@ -316,6 +316,10 @@ class BihrWI_Admin {
     }
 
     public function render_dashboard_page() {
+        if ( ! isset( $_GET['classic'] ) ) {
+            BihrWI_Console::render();
+            return;
+        }
         include BIHRWI_PLUGIN_DIR . 'admin/views/dashboard-page.php';
     }
 

@@ -58,10 +58,10 @@ class BihrWI_Image_Queue {
         }
     }
 
-    public static function run( $start = false, $background = false ) {
+    public static function run( $start = false, $background = false, $managed = false ) {
         $locked = BihrWI_Tasks::acquire( self::LOCK, 180 );
         if ( ! $locked ) {
-            self::schedule();
+            if ( ! $managed ) { self::schedule(); }
             return array( 'busy' => true ) + self::status();
         }
         try {
@@ -76,9 +76,9 @@ class BihrWI_Image_Queue {
             }
             delete_option( 'bihrwi_image_dl_total' );
             update_option( self::STATE, $state, false );
-            self::schedule();
+            if ( ! $managed ) { self::schedule(); }
             if ( ! $start ) {
-                self::batch( $state, $background );
+                self::batch( $state, $background, $managed );
             }
             $status = self::status();
             if ( ! $status['remaining'] || ! $state['active'] ) {
@@ -93,7 +93,7 @@ class BihrWI_Image_Queue {
         }
     }
 
-    private static function batch( &$state, $background ) {
+    private static function batch( &$state, $background, $managed ) {
         global $wpdb;
         // Avancer même en cas d'échec. Les lignes en erreur restent pour la prochaine passe.
         $rows = $wpdb->get_results( $wpdb->prepare(
@@ -112,11 +112,17 @@ class BihrWI_Image_Queue {
         }
         $sync = new BihrWI_Product_Images( new BihrWI_Logger() );
         $deadline = microtime( true ) + ( $background ? 15 : 3 );
-        foreach ( $rows as $row ) {
+        foreach ( $rows as $index => $row ) {
             if ( get_option( self::STOP ) ) {
                 break;
             }
-            if ( $sync->process_pending_image( (int) $row->post_id ) ) {
+            if ( 0 === $index % 3 ) {
+                $sync->prepare_images( wp_list_pluck( array_slice( $rows, $index, 3 ), 'post_id' ) );
+            }
+            if ( $managed && get_post_thumbnail_id( $row->post_id ) ) {
+                // Une miniature ajoutée manuellement après la mise en file reste prioritaire.
+                delete_post_meta( $row->post_id, '_bihr_pending_image_url' );
+            } elseif ( $sync->process_pending_image( (int) $row->post_id ) ) {
                 ++$state['done'];
             } else {
                 ++$state['failed'];

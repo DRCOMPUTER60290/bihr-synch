@@ -11,8 +11,9 @@ trait BihrWI_Catalog_Archives {
      *
      * Retourne le nombre de fichiers CSV disponibles après extraction.
      */
-    public function extract_zip_to_import_dir( $zip_file ) {
-        $import_dir = WP_CONTENT_DIR . '/uploads/bihr-import/';
+    public function extract_zip_to_import_dir( $zip_file, $destination = null ) {
+        require_once ABSPATH . 'wp-admin/includes/file.php';
+        $import_dir = $destination ?? WP_CONTENT_DIR . '/uploads/bihr-import/';
 
         if ( ! is_dir( $import_dir ) ) {
             wp_mkdir_p( $import_dir );

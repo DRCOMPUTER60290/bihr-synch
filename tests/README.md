@@ -36,3 +36,7 @@ NODE_PATH=/tmp/bihr-js/node_modules node tests/images.cjs
 ```
 
 Les tests pilotent les scripts avec un DOM simulé et des réponses AJAX contrôlées. Ils vérifient les compteurs, les erreurs, les lots lents et la fin de traitement.
+
+Le scénario 3.0 utilise une archive Extended simulée. Il vérifie la pause, la reprise à partir d’un lot d’une ligne, les tarifs et stocks, la création facultative avec image, le second passage sans modification, l’arrêt, le menu et le rendu des nouvelles pages. Le filtre bihrwi_parallel_images désactive le réseau parallèle pour utiliser les réponses simulées de WordPress. Exécuter également `node tests/console.cjs` avec jsdom disponible.
+
+Le test autonome `php tests/reader.php.test` vérifie la reprise CSV sur 68 131 lignes, avec BOM, descriptions multilignes, prix décimaux et stocks nuls ou inconnus.
