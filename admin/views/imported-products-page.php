@@ -46,6 +46,8 @@ $total_pages = $results->max_num_pages;
 
 <div class="wrap">
     <h1><?php echo esc_html__( 'Produits Importés de BIHR', 'bihr-synch' ); ?></h1>
+    <?php include BIHRWI_PLUGIN_DIR . 'admin/views/tasks.php'; ?>
+
     
     <!-- Section de configuration de synchronisation automatique des stocks -->
     <div class="bihrwi-stock-sync-config" style="background: #fff; padding: 20px; margin: 20px 0; border: 1px solid #0073aa; border-radius: 4px;">
@@ -516,7 +518,14 @@ jQuery(document).ready(function($) {
                 if (response.success) {
                     var data = response.data;
                     $notification.css('background', '#d4edda');
-                    $message.html('✅ Synchronisation terminée !');
+                    if (data.active) {
+                        $message.text('Synchronisation en arrière-plan. Suivez les lots dans le panneau Activité.');
+                        $progressText.text('Traitement en cours');
+                        $progressBar.css('width', '0%');
+                        $(document).trigger('bihr:refresh');
+                        return;
+                    }
+                    $message.text('Synchronisation terminée');
                     $progressBar.css('width', '100%');
                     $progressText.html(
                         '<strong>Résultat:</strong> ' + data.total + ' produits | ' +

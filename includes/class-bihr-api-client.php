@@ -64,6 +64,7 @@ class BihrWI_API_Client {
     }
 
     private function post_with_retry( string $url, array $args, int $max_attempts = 3 ) {
+        $args['redirection'] = 0;
         $last_response = null;
         for ( $i = 0; $i < $max_attempts; $i++ ) {
             $last_response = wp_remote_post( $url, $args );
@@ -95,7 +96,7 @@ class BihrWI_API_Client {
 
         $code = wp_remote_retrieve_response_code( $response );
         $body = wp_remote_retrieve_body( $response );
-        $this->logger->log( "{$label}: code {$code} – réponse : " . $body );
+        $this->logger->log( "{$label}: code {$code}" );
 
         $attempt = 0;
         while ( in_array( $code, array( 429, 500, 502, 503, 504 ), true ) && $attempt < $max_retries ) {
@@ -111,7 +112,7 @@ class BihrWI_API_Client {
             }
             $code = wp_remote_retrieve_response_code( $response );
             $body = wp_remote_retrieve_body( $response );
-            $this->logger->log( "{$label}: code {$code} (après retry) – réponse : " . $body );
+            $this->logger->log( "{$label}: code {$code} (après retry)" );
         }
 
         return array( $code, $body );
@@ -129,7 +130,14 @@ class BihrWI_API_Client {
         }
 
         $creds = $this->get_credentials();
-        if ( empty( $creds['username'] ) || empty( $creds['password'] ) ) {
+        $token = $this->request_token( $creds['username'], $creds['password'] );
+        set_transient( 'bihrwi_api_token', $token, BIHRWI_TOKEN_CACHE_MINUTES * MINUTE_IN_SECONDS );
+        return $token;
+    }
+
+    /** Teste les identifiants proposés sans consulter ni modifier le cache partagé. */
+    public function request_token( string $username, string $password ): string {
+        if ( '' === $username || '' === $password ) {
             throw new Exception( 'Identifiants Bihr non configurés.' );
         }
 
@@ -139,13 +147,14 @@ class BihrWI_API_Client {
         $response = $this->post_with_retry(
             $this->base_url . '/Authentication/Token',
             array(
+                'redirection' => 0,
                 'timeout' => 30,
                 'headers' => array(
                     'Accept' => 'text/json',
                 ),
                 'body'    => array(
-                    'UserName' => $creds['username'],
-                    'PassWord' => $creds['password'],
+                    'UserName' => $username,
+                    'PassWord' => $password,
                 ),
             )
         );
@@ -158,23 +167,18 @@ class BihrWI_API_Client {
         $code = wp_remote_retrieve_response_code( $response );
         $body = wp_remote_retrieve_body( $response );
 
-        $this->logger->log( 'Auth: code ' . $code . ' – token reçu.' );
+        $this->logger->log( 'Auth: code ' . $code . ' – réponse reçue.' );
 
         if ( $code < 200 || $code >= 300 ) {
             throw new Exception( 'Erreur API Bihr lors de la récupération du token.' );
         }
 
         $data = json_decode( $body, true );
-        if ( ! is_array( $data ) || empty( $data['access_token'] ) ) {
+        if ( ! is_array( $data ) || empty( $data['access_token'] ) || ! is_string( $data['access_token'] ) ) {
             throw new Exception( 'Réponse de token invalide (pas de champ access_token).' );
         }
 
-        $token = $data['access_token'];
-
-        // Token valable 30 min -> on garde 25 min
-        set_transient( 'bihrwi_api_token', $token, 25 * MINUTE_IN_SECONDS );
-
-        return $token;
+        return $data['access_token'];
     }
 
     /**
@@ -194,6 +198,7 @@ class BihrWI_API_Client {
                 return $this->post_with_retry(
                     $url,
                     array(
+                        'redirection' => 0,
                         'timeout' => 30,
                         'headers' => array(
                             'Accept'        => 'application/json',
@@ -216,7 +221,7 @@ class BihrWI_API_Client {
             } else {
                 $error_message .= ' lors du démarrage du catalog (code ' . $code . ').';
             }
-            $this->logger->log( $error_message . ' Détail: ' . esc_html( $body ) );
+            $this->logger->log( $error_message );
             throw new Exception( $error_message );
         }
 
@@ -244,6 +249,7 @@ class BihrWI_API_Client {
                 return wp_remote_get(
                     $url,
                     array(
+                        'redirection' => 0,
                         'timeout' => 30,
                         'headers' => array(
                             'Accept'        => 'application/json',
@@ -264,7 +270,7 @@ class BihrWI_API_Client {
             } else {
                 $error_message .= ' lors de la récupération du status (code ' . $code . ').';
             }
-            $this->logger->log( $error_message . ' Détail: ' . esc_html( $body ) );
+            $this->logger->log( $error_message );
             throw new Exception( $error_message );
         }
 
@@ -300,46 +306,29 @@ class BihrWI_API_Client {
         $url = $this->base_url . '/Catalog/GeneratedFile?downloadId=' . urlencode( $download_id );
         $this->logger->log( 'Catalog download: GET ' . $url );
 
-        $response = wp_remote_get(
-            $url,
-            array(
-                'timeout' => 120,
-                'headers' => array(
-                    'Accept'        => '*/*',
-                    'Authorization' => 'Bearer ' . $token,
-                ),
-            )
-        );
-
-        if ( is_wp_error( $response ) ) {
-            $this->logger->log( 'Catalog download: erreur HTTP : ' . $response->get_error_message() );
+        $dir = WP_CONTENT_DIR . '/uploads/bihr-import';
+        if ( ! wp_mkdir_p( $dir ) ) {
             return false;
         }
-
-        $code = wp_remote_retrieve_response_code( $response );
-        $body = wp_remote_retrieve_body( $response );
-
-        if ( $code < 200 || $code >= 300 ) {
-            $this->logger->log(
-                'Catalog download: code HTTP ' . $code . ' – body: ' . $body
-            );
+        $filename = sanitize_file_name( $prefix ) . '-' . gmdate( 'Ymd-His' ) . '.zip';
+        $filepath = trailingslashit( $dir ) . wp_unique_filename( $dir, $filename );
+        $tmp = $filepath . '.' . wp_generate_uuid4() . '.part';
+        $response = wp_safe_remote_get( $url, array(
+            'timeout'     => 120,
+            'redirection' => 0,
+            'stream'      => true,
+            'filename'    => $tmp,
+            'headers'     => array( 'Accept' => '*/*', 'Authorization' => 'Bearer ' . $token ),
+        ) );
+        $code = (int) wp_remote_retrieve_response_code( $response );
+        if ( 200 !== $code || ! is_file( $tmp ) || "PK\x03\x04" !== file_get_contents( $tmp, false, null, 0, 4 )
+            || ! rename( $tmp, $filepath ) ) {
+            if ( is_file( $tmp ) ) {
+                wp_delete_file( $tmp );
+            }
+            $this->logger->error( 'Archive BIHR indisponible ou invalide (HTTP ' . $code . ')' );
             return false;
         }
-
-        require_once ABSPATH . 'wp-admin/includes/file.php';
-        WP_Filesystem();
-        global $wp_filesystem;
-
-        $upload_dir = dirname( BIHRWI_LOG_FILE );
-        if ( ! $wp_filesystem->exists( $upload_dir ) ) {
-            wp_mkdir_p( $upload_dir );
-        }
-
-        $filename = $prefix . '-' . gmdate( 'Ymd-His' ) . '.zip';
-        $filepath = trailingslashit( $upload_dir ) . $filename;
-
-        $wp_filesystem->put_contents( $filepath, $body );
-
         return $filepath;
     }
 
@@ -355,15 +344,12 @@ class BihrWI_API_Client {
             
             // Construction de l'URL avec le bon paramètre
             $url = $this->base_url . '/Inventory/StockValue';
-            $url_with_param = add_query_arg( 'productCode', $product_code, $url );
-            
-            $this->logger->log( "=== APPEL API STOCK ===" );
-            $this->logger->log( "URL: {$url_with_param}" );
-            $this->logger->log( "Code produit: {$product_code}" );
+            $url_with_param = add_query_arg( 'productCode', rawurlencode( $product_code ), $url );
             
             $response = wp_remote_get(
                 $url_with_param,
                 array(
+                    'redirection' => 0,
                     'timeout' => 15,
                     'headers' => array(
                         'Authorization' => 'Bearer ' . $token,
@@ -380,20 +366,13 @@ class BihrWI_API_Client {
             $code = wp_remote_retrieve_response_code( $response );
             $body = wp_remote_retrieve_body( $response );
             
-            $this->logger->log( "HTTP Status: {$code}" );
-            $this->logger->log( "Response Body: {$body}" );
-            
-            if ( $code !== 200 ) {
-                $this->logger->log( "ÉCHEC: HTTP {$code} pour produit {$product_code}" );
+            // Un document HTML ou une erreur JSON ne doit jamais vider le stock.
+            $stock_level = filter_var( trim( $body ), FILTER_VALIDATE_INT );
+            if ( 200 !== $code || false === $stock_level ) {
+                $this->logger->warning( "Stock invalide (HTTP {$code}) pour produit {$product_code}" );
                 return false;
             }
 
-            // L'API retourne directement la valeur du stock (nombre entier)
-            $stock_level = intval( trim( $body ) );
-            
-            $this->logger->log( "✓ Stock récupéré: {$stock_level}" );
-            $this->logger->log( "=======================" );
-            
             return array(
                 'stock_level' => $stock_level,
                 'product_code' => $product_code
@@ -424,6 +403,7 @@ class BihrWI_API_Client {
             $response = wp_remote_get(
                 $url_with_param,
                 array(
+                    'redirection' => 0,
                     'timeout' => 15,
                     'headers' => array(
                         'Authorization' => 'Bearer ' . $token,
@@ -441,20 +421,6 @@ class BihrWI_API_Client {
             $body = wp_remote_retrieve_body( $response );
             
             $this->logger->log( "Order Status HTTP: {$code}" );
-            $this->logger->log( "=== RÉPONSE GenerationStatus ===" );
-            
-            // Logger la réponse JSON formatée
-            if ( ! empty( $body ) ) {
-                $formatted_json = json_encode( json_decode( $body ), JSON_PRETTY_PRINT | JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES );
-                if ( $formatted_json ) {
-                    foreach ( explode( "\n", $formatted_json ) as $line ) {
-                        $this->logger->log( "  " . $line );
-                    }
-                } else {
-                    $this->logger->log( "  Body: {$body}" );
-                }
-            }
-            $this->logger->log( "================================" );
             
             if ( $code !== 200 ) {
                 $this->logger->log( "Order Status Check Failed: HTTP {$code}" );
@@ -554,6 +520,7 @@ class BihrWI_API_Client {
             $response = wp_remote_get(
                 $url_with_param,
                 array(
+                    'redirection' => 0,
                     'timeout' => 15,
                     'headers' => array(
                         'Authorization' => 'Bearer ' . $token,
@@ -571,19 +538,6 @@ class BihrWI_API_Client {
             $body = wp_remote_retrieve_body( $response );
 
             $this->logger->log( "Order Data HTTP: {$code}" );
-            $this->logger->log( "=== RÉPONSE Order/Data ===" );
-
-            if ( ! empty( $body ) ) {
-                $formatted_json = json_encode( json_decode( $body ), JSON_PRETTY_PRINT | JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES );
-                if ( $formatted_json ) {
-                    foreach ( explode( "\n", $formatted_json ) as $line ) {
-                        $this->logger->log( "  " . $line );
-                    }
-                } else {
-                    $this->logger->log( "  Body: {$body}" );
-                }
-            }
-            $this->logger->log( "==========================" );
 
             if ( $code !== 200 ) {
                 $this->logger->log( "Order Data Request Failed: HTTP {$code}" );
@@ -624,6 +578,7 @@ class BihrWI_API_Client {
             $response = wp_remote_get(
                 $url_with_param,
                 array(
+                    'redirection' => 0,
                     'timeout' => 15,
                     'headers' => array(
                         'Authorization' => 'Bearer ' . $token,
@@ -641,20 +596,6 @@ class BihrWI_API_Client {
             $body = wp_remote_retrieve_body( $response );
             
             $this->logger->log( "Order Data HTTP: {$code}" );
-            $this->logger->log( "=== RÉPONSE Order/Data ===" );
-            
-            // Logger la réponse JSON formatée
-            if ( ! empty( $body ) ) {
-                $formatted_json = json_encode( json_decode( $body ), JSON_PRETTY_PRINT | JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES );
-                if ( $formatted_json ) {
-                    foreach ( explode( "\n", $formatted_json ) as $line ) {
-                        $this->logger->log( "  " . $line );
-                    }
-                } else {
-                    $this->logger->log( "  Body: {$body}" );
-                }
-            }
-            $this->logger->log( "==========================" );
             
             // Traiter la réponse même si le code HTTP n'est pas 200
             if ( ! empty( $body ) ) {
@@ -679,6 +620,7 @@ class BihrWI_API_Client {
                     $fallback_response = wp_remote_get(
                         $fallback_url,
                         array(
+                            'redirection' => 0,
                             'timeout' => 15,
                             'headers' => array(
                                 'Authorization' => 'Bearer ' . $token,

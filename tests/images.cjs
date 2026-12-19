@@ -1,0 +1,38 @@
+const {JSDOM}=require('jsdom'),assert=require('node:assert/strict')
+const dom=new JSDOM(['pending-images-banner','img-dl-idle','img-dl-progress','download-pending-images','stop-image-download','img-dl-label','img-dl-pct','img-dl-note'].map(id=>'<div id="bihr-'+id+'"></div>').join(''),{runScripts:'outside-only'})
+const w=dom.window,$=w.jQuery=require('jquery')(w)
+w.ajaxurl='test'; w.bihrProgressData={nonce:'test'}
+const calls=[]
+$.ajax=opts=>{const d=$.Deferred(); calls.push([opts.data.action,d]);return d}
+w.eval(require('fs').readFileSync('admin/js/bihr-progress.js','utf8'))
+function answer(name,data){
+ const [action,d]=calls.shift()
+ assert.equal(action,'bihrwi_'+name)
+ d.resolve({success:true,data})
+}
+const wait=ms=>new Promise(r=>setTimeout(r,ms))
+;(async()=>{
+ await wait(60)
+ answer('image_download_status',{started:false,remaining:68131})
+ $('#bihr-download-pending-images').trigger('click')
+ answer('start_image_download_bg',{started:true,remaining:68131,done:0,total:933})
+ const pct=()=>$('#bihr-img-dl-pct').text()
+ assert.equal(pct(),'0%')
+ await wait(2400)
+ const batch=calls.shift()
+ assert.equal(batch[0],'bihrwi_download_pending_images')
+ answer('image_download_status',{started:true,remaining:50,done:50})
+ assert.equal(pct(),'50%')
+ batch[1].resolve({success:true,data:{started:true,remaining:1,done:68130}})
+ assert.equal(pct(),'99%')
+ await wait(300)
+ answer('download_pending_images',{started:false,remaining:1,failed:1,done:68130})
+ assert.equal(pct(),'99%')
+ $('#bihr-download-pending-images').trigger('click')
+ answer('start_image_download_bg',{started:true,remaining:1,done:0})
+ await wait(300)
+ answer('download_pending_images',{started:false,remaining:0,done:1})
+ assert.equal(pct(),'100%')
+ console.log('JS OK')
+ dom.window.close()
+})()

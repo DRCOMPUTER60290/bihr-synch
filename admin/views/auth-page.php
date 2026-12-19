@@ -77,12 +77,6 @@ if ( ! defined( 'ABSPATH' ) ) {
         <?php submit_button( 'Sauvegarder & Tester l\'authentification' ); ?>
     </form>
 
-    <h2>Token actuel</h2>
-    <?php if ( ! empty( $last_token ) ) : ?>
-        <p><strong>Token :</strong></p>
-        <textarea readonly style="width:100%;height:120px;"><?php echo esc_textarea( $last_token ); ?></textarea>
-        <p><em>Le token est valable environ 30 minutes.</em></p>
-    <?php else : ?>
-        <p>Aucun token en cache. Cliquez sur le bouton ci-dessus pour tester l'authentification et récupérer un token.</p>
-    <?php endif; ?>
+    <h2>Authentification</h2>
+    <p><?php echo empty( $last_token ) ? 'Aucun jeton en cache.' : 'Jeton en cache. Sa valeur reste confidentielle.'; ?></p>
 </div>

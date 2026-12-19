@@ -59,19 +59,16 @@ class BihrWI_Order_Sync {
         // Génération d'un Ticket ID unique pour tracer toutes les étapes
         $ticket_id = 'WC' . $order_id . '-' . time() . '-' . substr( md5( uniqid( '', true ) ), 0, 8 );
 
-        // Stocker le ticket ID dans les métadonnées dès maintenant
-        update_post_meta( $order_id, '_bihr_sync_ticket_id', $ticket_id );
-
-        // Éviter les doublons de planification
-        if ( get_post_meta( $order_id, '_bihr_sync_scheduled', true ) ) {
-            $this->logger->log( "[{$ticket_id}] ⚠️ Synchronisation déjà planifiée, aucune action." );
+        $previous = get_post_meta( $order_id, '_bihr_sync_ticket_id', true );
+        if ( $this->is_order_synced( $order_id ) || ( $previous && wp_next_scheduled( 'bihrwi_async_order_sync', array( $order_id, $previous ) ) ) ) {
             return;
         }
-
+        if ( ! wp_schedule_single_event( time() + 5, 'bihrwi_async_order_sync', array( $order_id, $ticket_id ) ) ) {
+            $this->logger->error( 'Planification impossible pour la commande #' . $order_id );
+            return;
+        }
+        update_post_meta( $order_id, '_bihr_sync_ticket_id', $ticket_id );
         update_post_meta( $order_id, '_bihr_sync_scheduled', true );
-
-        // Planifier la tâche dans les secondes qui suivent (WP-Cron)
-        wp_schedule_single_event( time() + 5, 'bihrwi_async_order_sync', array( $order_id, $ticket_id ) );
 
         $this->logger->log( "[{$ticket_id}] ⏳ Synchronisation BIHR planifiée (asynchrone) pour la commande #{$order_id} (statut: {$order_status})" );
     }
@@ -110,6 +107,26 @@ class BihrWI_Order_Sync {
      * @param WC_Order $order Objet commande WooCommerce
      */
     public function sync_order_to_bihr( $order_id, $posted_data, $order, $ticket_id = '', $is_async = false ) {
+        if ( ! $order || ! $order->has_status( array( 'processing', 'completed', 'on-hold', 'pending' ) ) ) {
+            return false;
+        }
+        $key = 'bihrwi_order_lock_' . absint( $order_id );
+        $owner = BihrWI_Tasks::acquire( $key );
+        if ( ! $owner ) {
+            return false;
+        }
+        try {
+            wp_cache_delete( $order_id, 'post_meta' );
+            if ( ! $this->is_order_synced( $order_id ) ) {
+                $this->send_once( $order_id, $order, $ticket_id, $is_async );
+            }
+            return $this->is_order_synced( $order_id );
+        } finally {
+            BihrWI_Tasks::release( $key, $owner );
+        }
+    }
+
+    private function send_once( $order_id, $order, $ticket_id, $is_async ) {
         // Génération d'un Ticket ID unique si absent (cas réessai ou appel direct)
         if ( empty( $ticket_id ) ) {
             $ticket_id = 'WC' . $order_id . '-' . time() . '-' . substr( md5( uniqid( '', true ) ), 0, 8 );
@@ -121,7 +138,6 @@ class BihrWI_Order_Sync {
         $this->logger->log( "┌─────────────────────────────────────────────────────────────" );
         $this->logger->log( "│ 🎫 TICKET: {$ticket_id}" );
         $this->logger->log( "│ 📦 COMMANDE WC: #{$order_id}" );
-        $this->logger->log( "│ 👤 CLIENT: {$order->get_billing_first_name()} {$order->get_billing_last_name()}" );
         $this->logger->log( "│ 💶 MONTANT: {$order->get_total()} {$order->get_currency()}" );
         $this->logger->log( $is_async ? "│ 🔁 MODE: asynchrone (cron)" : "│ 🔁 MODE: immédiat" );
         $this->logger->log( "└─────────────────────────────────────────────────────────────" );
@@ -161,15 +177,6 @@ class BihrWI_Order_Sync {
             $product_count = count( $order_data['Order']['Lines'] );
             $this->logger->log( "[{$ticket_id}] ✅ ÉTAPE 3/6 : Données construites - {$product_count} produit(s) BIHR trouvé(s)" );
 
-            // Log des produits
-            foreach ( $order_data['Order']['Lines'] as $index => $line ) {
-                $this->logger->log( "[{$ticket_id}]    → Produit " . ($index + 1) . ": {$line['ProductId']} x{$line['Quantity']} - {$line['CustomerReference']}" );
-            }
-            
-            // Log de l'adresse
-            $address = $order_data['DropShippingAddress'];
-            $this->logger->log( "[{$ticket_id}]    → Livraison: {$address['FirstName']} {$address['LastName']}, {$address['Line1']}, {$address['ZipCode']} {$address['Town']}, {$address['Country']}" );
-
             // Envoyer la commande à l'API BIHR
             $this->logger->log( "[{$ticket_id}] 🚀 ÉTAPE 4/6 : Envoi vers l'API BIHR..." );
             $result = $this->send_order_to_bihr( $order_data, $ticket_id );
@@ -189,7 +196,6 @@ class BihrWI_Order_Sync {
                     $status_result = $this->check_order_generation_status( $bihr_ticket_id, $ticket_id );
                     
                     if ( $status_result && isset( $status_result['order_url'] ) ) {
-                        $this->logger->log( "[{$ticket_id}]    → URL de la commande: {$status_result['order_url']}" );
                         update_post_meta( $order_id, '_bihr_order_url', $status_result['order_url'] );
                     }
                     
@@ -228,6 +234,8 @@ class BihrWI_Order_Sync {
                 
                 // Marquer la commande comme synchronisée
                 update_post_meta( $order_id, '_bihr_order_synced', true );
+                delete_post_meta( $order_id, '_bihr_order_sync_failed' );
+                delete_post_meta( $order_id, '_bihr_sync_error' );
                 if ( ! empty( $bihr_order_id ) ) {
                     update_post_meta( $order_id, '_bihr_order_id', $bihr_order_id );
                 }
@@ -304,7 +312,6 @@ class BihrWI_Order_Sync {
         } catch ( Exception $e ) {
             $this->logger->log( "[{$ticket_id}] 💥 EXCEPTION CRITIQUE : " . $e->getMessage() );
             $this->logger->log( "[{$ticket_id}] 📍 Fichier: " . $e->getFile() . " (ligne " . $e->getLine() . ")" );
-            $this->logger->log( "[{$ticket_id}] 📊 Stack trace: " . $e->getTraceAsString() );
             
             update_post_meta( $order_id, '_bihr_order_sync_failed', true );
             update_post_meta( $order_id, '_bihr_sync_error', $e->getMessage() );
@@ -383,7 +390,6 @@ class BihrWI_Order_Sync {
             esc_html( $order->get_billing_first_name() . ' ' . $order->get_billing_last_name() )
         );
         
-        $this->logger->log( "[{$ticket_id}]    📝 Référence client: {$customer_reference}" );
 
         // Récupération de l'option de validation automatique
         $auto_checkout = get_option( 'bihrwi_auto_checkout', true );
@@ -432,19 +438,8 @@ class BihrWI_Order_Sync {
         $country    = $order->get_shipping_country() ?: $order->get_billing_country();
         $phone      = $order->get_billing_phone();
 
-        $this->logger->log( "[{$ticket_id}]    📍 Adresse: {$first_name} {$last_name}, {$address_1}, {$postcode} {$city}, {$country}" );
-
-        // Formatage du numéro de téléphone (ajouter +33 si nécessaire)
-        $original_phone = $phone;
         if ( ! empty( $phone ) && $country === 'FR' ) {
             $phone = $this->format_french_phone( $phone );
-            if ( $phone !== $original_phone ) {
-                $this->logger->log( "[{$ticket_id}]    📞 Téléphone formaté: {$original_phone} → {$phone}" );
-            } else {
-                $this->logger->log( "[{$ticket_id}]    📞 Téléphone: {$phone}" );
-            }
-        } else {
-            $this->logger->log( "[{$ticket_id}]    📞 Téléphone: {$phone}" );
         }
 
         return array(
@@ -542,19 +537,11 @@ class BihrWI_Order_Sync {
         $this->logger->log( "[{$ticket_id}]    📤 Préparation de la requête HTTP POST..." );
         $this->logger->log( "[{$ticket_id}]    🔗 URL: https://api.bihr.net/api/v2.1/Order/Creation" );
         
-        // Log du JSON (formaté pour lisibilité)
-        $json_data = wp_json_encode( $order_data, JSON_PRETTY_PRINT | JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES );
-        $this->logger->log( "[{$ticket_id}]    📋 Payload JSON:" );
-        foreach ( explode( "\n", $json_data ) as $line ) {
-            $this->logger->log( "[{$ticket_id}]       " . $line );
-        }
-
         // Récupération du token d'accès
         $this->logger->log( "[{$ticket_id}]    🔑 Récupération du token d'accès OAuth..." );
         
         try {
             $token = $this->api_client->get_token();
-            $this->logger->log( "[{$ticket_id}]    ✅ Token OAuth récupéré: " . substr( $token, 0, 20 ) . "..." );
         } catch ( Exception $e ) {
             $this->logger->log( "[{$ticket_id}]    ❌ Échec: " . $e->getMessage() );
             return array(
@@ -579,6 +566,7 @@ class BihrWI_Order_Sync {
                     'Accept'        => 'application/json',
                 ),
                 'body'    => wp_json_encode( $order_data ),
+                'redirection' => 0,
                 'timeout' => 30,
             )
         );
@@ -599,13 +587,6 @@ class BihrWI_Order_Sync {
         $body        = wp_remote_retrieve_body( $response );
 
         $this->logger->log( "[{$ticket_id}]    📨 Réponse reçue ({$elapsed}ms) - HTTP {$status_code}" );
-        
-        // Si le body est trop long (ex: page HTML d'erreur), on le tronque dans les logs
-        if ( strlen( $body ) > 500 ) {
-            $this->logger->log( "[{$ticket_id}]    📄 Body (tronqué): " . substr( $body, 0, 500 ) . '...' );
-        } else {
-            $this->logger->log( "[{$ticket_id}]    📄 Body: " . $body );
-        }
         
         // Tentative de décodage JSON
         $data = json_decode( $body, true );
@@ -739,15 +720,8 @@ class BihrWI_Order_Sync {
         $this->logger->log( "│ 📦 COMMANDE WC: #{$order_id}" );
         $this->logger->log( "└─────────────────────────────────────────────────────────────" );
 
-        // Réinitialiser les metas d'échec
-        delete_post_meta( $order_id, '_bihr_order_sync_failed' );
-        delete_post_meta( $order_id, '_bihr_sync_error' );
-        delete_post_meta( $order_id, '_bihr_order_synced' );
+        return $this->sync_order_to_bihr( $order_id, array(), $order, $ticket_id );
 
-        // Réessayer la synchronisation
-        $this->sync_order_to_bihr( $order_id, array(), $order );
-
-        return ! get_post_meta( $order_id, '_bihr_order_sync_failed', true );
     }
 
     /**

@@ -556,7 +556,8 @@ jQuery(document).ready(function($) {
         $('#bihr-img-dl-bar, #bihr-image-progress-bar').css('width', pct + '%');
         $('#bihr-img-dl-pct, #bihr-image-progress-bar').text(pct + '%');
         $imageLabel.text(done.toLocaleString('fr-FR') + ' / ' + total.toLocaleString('fr-FR') +
-            ' images associées aux produits' + (data.failed ? ' · ' + data.failed + ' en erreur' : ''));
+            ' images associées aux produits' + (data.failed ? ' · ' + data.failed + ' en erreur' : '') +
+            (data.failed && data.last_error ? ' · ' + data.last_error : ''));
     }
 
     function endImages(message, retry) {
@@ -650,6 +651,11 @@ jQuery(document).ready(function($) {
                 renderImages(data);
             }
             else if (!data.remaining) $('#bihr-pending-images-banner').hide();
+            else if (data.failed && data.last_error) {
+                $('#bihr-img-dl-progress').show();
+                renderImages(data);
+                endImages('Vérifiez la dernière erreur avant de reprendre.', true);
+            }
         });
     }
 

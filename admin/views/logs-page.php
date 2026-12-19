@@ -53,7 +53,7 @@ if ( ! defined( 'ABSPATH' ) ) {
         </p></div>
     <?php endif; ?>
 
-    <h2>Contenu du fichier de logs</h2>
+    <h2>Dernières entrées du journal (512 Kio maximum)</h2>
     <textarea readonly style="width:100%;height:500px;"><?php echo esc_textarea( $log_contents ); ?></textarea>
 </div>
 

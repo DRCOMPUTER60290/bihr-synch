@@ -45,8 +45,15 @@ for ( $i = 0; $i < 5; ++$i ) {
 bihr_check( get_post_thumbnail_id( $good ) && get_post_thumbnail_id( $extra ), 'Images absentes ' . wp_json_encode( $s ) );
 bihr_check( ! $s['started'] && 2 === $s['done'] && 3 === $s['total'] && 1 === $s['failed'], 'Progression' );
 bihr_check( get_post_meta( $bad, '_bihr_pending_image_url', true ), '404 perdue' );
-$failure = false;
+bihr_check( false !== strpos( $s['last_error'], 'HTTP 404' ), 'Code HTTP absent' );
+global $wpdb;
+update_post_meta( $bad, '_bihr_product_code', 'BIHR-TEST' );
+$wpdb->insert( $wpdb->prefix . 'bihr_products', array(
+    'product_code' => 'BIHR-TEST',
+    'image_url' => '//example.org/new-image?context=fresh',
+) );
 BihrWI_Image_Queue::run( true );
 do_action( 'bihrwi_mass_image_event' );
 bihr_check( get_post_thumbnail_id( $bad ) && ! BihrWI_Image_Queue::status()['remaining'], 'Reprise cron' );
+bihr_check( 'https://example.org/new-image?context=fresh' === get_post_meta( get_post_thumbnail_id( $bad ), '_bihr_image_source', true ), 'URL du catalogue ignorée' );
 update_option( 'bihr_test_result', 'ok' );

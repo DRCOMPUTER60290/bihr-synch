@@ -1,0 +1,57 @@
+<?php
+defined( 'BIHR_TEST_STORE' ) || exit;
+wp_set_current_user( 0 );
+bihr_check( is_wp_error( BihrWI_Setup::advance( array( 'step' => 'check' ) ) ), 'Étape anonyme interdite' );
+wp_set_current_user( 1 );
+$test_admin = new BihrWI_Admin();
+foreach ( array( 'handle_authenticate', 'ajax_browser_import_chunk', 'ajax_refresh_stock', 'render_orders_settings_page', 'ajax_merge_catalogs', 'ajax_import_vehicles', 'ajax_image_download_status', 'run_mass_import_batch', 'setup_stock_sync_cron' ) as $method ) {
+    bihr_check( is_callable( array( $test_admin, $method ) ), 'Méthode déplacée ' . $method );
+}
+function bihr_test_step( $name ) {
+    bihr_check( $name === BihrWI_Setup::step(), 'Étape ' . $name );
+    ob_start();
+    BihrWI_Setup::render();
+    $html = ob_get_clean();
+    bihr_check( false !== strpos( $html, 'name="bihrwi_nonce"' ) && false !== strpos( $html, 'value="' . $name . '"' ), 'Formulaire ' . $name );
+    bihr_check( false === strpos( $html, 'secret-fixture' ), 'Secret dans le formulaire' );
+}
+bihr_test_step( 'check' );
+bihr_check( true === BihrWI_Setup::advance( array( 'step' => 'check' ) ), 'Prérequis' );
+bihr_check( is_wp_error( BihrWI_Setup::advance( array( 'step' => 'review' ) ) ), 'Étape périmée' );
+bihr_test_step( 'connect' );
+$auth_calls = 0;
+add_filter( 'pre_http_request', function( $pre, $args, $url ) use ( &$auth_calls ) {
+    if ( false === strpos( $url, '/Authentication/Token' ) ) {
+        return $pre;
+    }
+    ++$auth_calls;
+    $ok = 'secret-fixture%20' === $args['body']['PassWord'];
+    return array( 'headers' => array(), 'body' => $ok ? '{"access_token":"validated"}' : '{}',
+        'response' => array( 'code' => $ok ? 200 : 401 ) );
+}, 30, 3 );
+$account = array( 'step' => 'connect', 'username' => 'fixture', 'password' => 'secret-fixture%20' );
+bihr_check( true === BihrWI_Setup::advance( $account ) && 1 === $auth_calls, 'Test sans réutiliser le jeton' );
+bihr_check( ! get_option( 'bihrwi_auto_sync_orders', 1 ) && ! get_option( 'bihrwi_auto_checkout', 1 ), 'Aucun envoi initial' );
+$stored = get_option( 'bihrwi_password' );
+bihr_check( 0 === strpos( $stored, 'enc:' ) && 'secret-fixture%20' === bihrwi_decrypt_credential( $stored ), 'Mot de passe protégé' );
+bihr_test_step( 'stock' );
+bihr_check( is_wp_error( BihrWI_Setup::advance( array( 'step' => 'stock', 'mode' => 'daily', 'time' => '29:00' ) ) ), 'Heure invalide' );
+bihr_check( true === BihrWI_Setup::advance( array( 'step' => 'stock', 'mode' => 'weekly', 'time' => '03:30' ) ), 'Planification' );
+bihr_check( 'weekly' === wp_get_schedule( 'bihrwi_auto_stock_sync' ), 'Événement hebdomadaire' );
+bihr_test_step( 'review' );
+bihr_check( true === BihrWI_Setup::advance( array( 'step' => 'review' ) ), 'Terminer' );
+$initial = get_option( 'bihrwi_stock_sync_settings' );
+update_option( 'bihrwi_auto_sync_orders', 1 );
+BihrWI_Setup::advance( array( 'step' => 'check' ) );
+$account['password'] = 'wrong';
+bihr_check( is_wp_error( BihrWI_Setup::advance( $account ) ), 'Refus compte invalide' );
+bihr_check( $stored === get_option( 'bihrwi_password' ) && 'validated' === get_transient( 'bihrwi_api_token' ), 'Sauvegarde en cas de refus' );
+$account['password'] = '';
+bihr_check( true === BihrWI_Setup::advance( $account ) && 3 === $auth_calls, 'Réutilisation du compte' );
+BihrWI_Setup::advance( array( 'step' => 'stock', 'mode' => 'keep' ) );
+bihr_check( $initial === get_option( 'bihrwi_stock_sync_settings' ) && get_option( 'bihrwi_auto_sync_orders' ), 'Conservation des réglages' );
+BihrWI_Setup::advance( array( 'step' => 'review', 'move' => 'back' ) );
+bihr_test_step( 'stock' );
+BihrWI_Setup::advance( array( 'step' => 'stock', 'mode' => 'manual' ) );
+bihr_check( ! wp_next_scheduled( 'bihrwi_auto_stock_sync' ), 'Arrêt de la planification' );
+update_option( 'blogname', 'Tests BIHR OK' );

@@ -1,0 +1,81 @@
+<?php
+defined( 'BIHR_TEST_STORE' ) || exit;
+foreach ( array( 'bihrwi_auto_prices_generation', 'bihrwi_auto_stock_sync', BihrWI_Tasks::STOCK, BihrWI_Tasks::IMPORT ) as $hook ) {
+    bihr_check( has_action( $hook ), $hook );
+}
+wp_set_current_user( 0 );
+$denied = rest_do_request( new WP_REST_Request( 'GET', '/bihr/v1/products' ) );
+bihr_check( 401 === $denied->get_status(), 'Lecture anonyme des produits' );
+$denied = rest_do_request( new WP_REST_Request( 'POST', '/bihr/v1/order/1/sync' ) );
+bihr_check( 401 === $denied->get_status(), 'Commande anonyme' );
+$wpdb->update( $wpdb->prefix . 'bihr_products', array(
+    'cat_l1' => 'Moto', 'cat_l2' => 'Pneus', 'cat_l3' => 'Route', 'product_id' => $bad,
+), array( 'product_code' => 'BIHR-TEST' ) );
+$categories = rest_do_request( new WP_REST_Request( 'GET', '/bihr/v1/categories' ) )->get_data();
+bihr_check( 'Route' === $categories[0]['children'][0]['children'][0]['name'], 'Arbre public' );
+$bihr_id = $wpdb->get_var( "SELECT id FROM {$wpdb->prefix}bihr_products WHERE product_code='BIHR-TEST'" );
+$wpdb->insert( $wpdb->prefix . 'bihr_import_queue', array( 'bihr_id' => $bihr_id, 'status' => 'pending' ) );
+update_option( 'bihrwi_mass_import_stats', array( 'total' => 1 ) );
+do_action( BihrWI_Tasks::IMPORT );
+bihr_check( 1 === BihrWI_Tasks::snapshot()['products']['success'], 'Reprise import sans doublon' );
+$lock = BihrWI_Tasks::acquire( 'bihrwi_lock_stock' );
+bihr_check( false === BihrWI_Tasks::stock( true ), 'Exclusion mutuelle' );
+BihrWI_Tasks::release( 'bihrwi_lock_stock', $lock );
+set_transient( 'bihrwi_api_token', 'fixture', 60 );
+$stock_calls = 0;
+add_filter( 'pre_http_request', function( $pre, $args, $url ) use ( &$stock_calls ) {
+    if ( false === strpos( $url, '/Inventory/StockValue' ) ) {
+        return $pre;
+    }
+    bihr_check( 0 === $args['redirection'], 'Redirection authentifiée' );
+    ++$stock_calls;
+    return array( 'headers' => array(), 'body' => 1 === $stock_calls ? '7' : '<html>error</html>', 'response' => array( 'code' => 200 ) );
+}, 15, 3 );
+$product = wc_get_product( $bad );
+$product->set_manage_stock( true );
+$product->save();
+$job = BihrWI_Tasks::stock( true );
+bihr_check( 1 === $job['success'] && 1 === $stock_calls && ! $job['active'], 'Stock BIHR uniquement' );
+$job = BihrWI_Tasks::stock( true );
+bihr_check( 1 === $job['failed'] && 7 === (int) wc_get_product( $bad )->get_stock_quantity(), 'Conserver le stock sur erreur' );
+$log = new BihrWI_Logger( '/tmp/bihr-test.log' );
+$log->log( 'Bearer fixture https://example.org/a?context=fixture' );
+bihr_check( false === strpos( $log->get_log_contents(), 'fixture' ), 'Confidentialité des journaux' );
+wp_set_current_user( 1 );
+ob_start();
+include BIHRWI_PLUGIN_DIR . 'admin/views/tasks.php';
+bihr_check( 4 === substr_count( ob_get_clean(), 'data-job=' ), 'Panneau activité' );
+$orders = new BihrWI_Order_Sync( $log, new BihrWI_API_Client( $log ) );
+$order = wc_create_order();
+$order->set_status( 'cancelled' );
+$order->save();
+bihr_check( false === $orders->sync_order_to_bihr( $order->get_id(), array(), $order ), 'Commande annulée' );
+$before = get_option( BihrWI_Tasks::STATE );
+do_action( BihrWI_Tasks::STOCK );
+bihr_check( $before === get_option( BihrWI_Tasks::STATE ), 'Aucune relance du lot terminé' );
+add_filter( 'pre_http_request', function( $pre, $args, $url ) {
+    if ( false !== strpos( $url, '/Catalog/GenerationStatus' ) ) {
+        return array( 'headers' => array(), 'body' => '{}', 'response' => array( 'code' => 200 ) );
+    }
+    if ( false !== strpos( $url, '/Catalog/GeneratedFile' ) ) {
+        bihr_check( $args['stream'] && ! $args['redirection'], 'Flux ZIP protégé' );
+        file_put_contents( $args['filename'], '<html>' );
+        return array( 'headers' => array(), 'body' => '', 'response' => array( 'code' => 200 ) );
+    }
+    return $pre;
+}, 20, 3 );
+update_option( 'bihrwi_prices_generation', array( 'ticket_id' => 'TEST' ) );
+do_action( 'bihrwi_check_prices_catalog_event' );
+bihr_check( wp_next_scheduled( 'bihrwi_check_prices_catalog_event' ) && 1 === get_option( 'bihrwi_prices_generation' )['attempts'], 'Relance tarifs' );
+wp_clear_scheduled_hook( 'bihrwi_check_prices_catalog_event' );
+delete_option( 'bihrwi_prices_generation' );
+bihr_check( false === ( new BihrWI_API_Client( $log ) )->download_catalog_file( 'TEST' ), 'Refus fausse archive' );
+bihr_check( 'bihr-import.log' !== basename( BIHRWI_LOG_FILE ), 'Journal prévisible' );
+$invalid = new WP_REST_Request( 'POST', '/bihr/v1/products/import-batch' );
+$invalid->set_param( 'ids', array( -1 ) );
+bihr_check( 400 === rest_do_request( $invalid )->get_status(), 'Refus identifiant REST invalide' );
+$pending = rest_do_request( new WP_REST_Request( 'GET', '/bihr/v1/images/pending' ) )->get_data();
+bihr_check( 0 === $pending['pending'], 'État REST images' );
+$stock = rest_do_request( new WP_REST_Request( 'POST', '/bihr/v1/stock/sync' ) )->get_data();
+bihr_check( 1 === $stock['processed'] && 0 === $stock['updated'], 'Stock REST centralisé' );
+bihr_check( ! get_option( 'bihrwi_task_error' ), 'Erreur dans une tâche de fond' );

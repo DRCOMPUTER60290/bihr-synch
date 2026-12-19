@@ -165,7 +165,11 @@ class BihrWI_CLI_Commands {
                 // l'accumulation mémoire (les objets sont toujours mis en cache à la
                 // lecture même avec wp_suspend_cache_invalidation actif).
                 if ( 0 === $i % 200 ) {
-                    wp_cache_flush();
+                    if ( function_exists( 'wp_cache_supports' ) && wp_cache_supports( 'flush_runtime' ) ) {
+                        wp_cache_flush_runtime();
+                    } elseif ( ! wp_using_ext_object_cache() ) {
+                        wp_cache_flush();
+                    }
                     if ( defined( 'SAVEQUERIES' ) && SAVEQUERIES ) {
                         $wpdb->queries = array();
                     }
@@ -183,7 +187,11 @@ class BihrWI_CLI_Commands {
             // Les recomptages de termes sont différés jusqu'à la fin de l'import
             // (voir après la boucle foreach) pour éviter N COUNT() sur tables croissantes.
             wp_suspend_cache_invalidation( false );
-            wp_cache_flush();
+            if ( function_exists( 'wp_cache_supports' ) && wp_cache_supports( 'flush_runtime' ) ) {
+                wp_cache_flush_runtime();
+            } elseif ( ! wp_using_ext_object_cache() ) {
+                wp_cache_flush();
+            }
             $wpdb->flush();
 
             $elapsed = microtime( true ) - $chunk_start;
@@ -465,7 +473,11 @@ class BihrWI_CLI_Commands {
                 }
 
                 if ( 0 === $i % 200 ) {
-                    wp_cache_flush();
+                    if ( function_exists( 'wp_cache_supports' ) && wp_cache_supports( 'flush_runtime' ) ) {
+                        wp_cache_flush_runtime();
+                    } elseif ( ! wp_using_ext_object_cache() ) {
+                        wp_cache_flush();
+                    }
                     if ( defined( 'SAVEQUERIES' ) && SAVEQUERIES ) {
                         $wpdb->queries = array();
                     }
@@ -477,7 +489,11 @@ class BihrWI_CLI_Commands {
             $logger->disable_buffer();
 
             wp_suspend_cache_invalidation( false );
-            wp_cache_flush();
+            if ( function_exists( 'wp_cache_supports' ) && wp_cache_supports( 'flush_runtime' ) ) {
+                wp_cache_flush_runtime();
+            } elseif ( ! wp_using_ext_object_cache() ) {
+                wp_cache_flush();
+            }
             // Ne pas recompter les termes à chaque chunk : coût O(n produits) × O(catégories).
             // Le recomptage se fait une seule fois après la boucle complète (voir ci-dessous).
 

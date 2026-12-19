@@ -5,6 +5,31 @@ if ( ! defined( 'ABSPATH' ) ) {
 
 define( 'BIHRWI_LOG_MAX_SIZE', 50 * 1024 * 1024 ); // 50 Mo
 
+// Préserver les anciens fichiers sans conserver leur URL prévisible.
+add_action( 'plugins_loaded', static function() {
+    if ( get_option( 'bihrwi_logs_migrated' ) ) {
+        return;
+    }
+    $legacy = WP_CONTENT_DIR . '/uploads/bihr-import/bihr-import.log';
+    if ( ! wp_mkdir_p( dirname( BIHRWI_LOG_FILE ) ) ) {
+        return;
+    }
+    $files = array_merge( array( $legacy ), glob( $legacy . '.????????-??????.rotated' ) ?: array() );
+    foreach ( $files as $file ) {
+        if ( ! is_file( $file ) || is_link( $file ) ) {
+            continue;
+        }
+        $target = BIHRWI_LOG_FILE . substr( $file, strlen( $legacy ) );
+        if ( is_file( $target ) ) {
+            $target .= '.' . bin2hex( random_bytes( 8 ) ) . '.archive';
+        }
+        if ( ! rename( $file, $target ) ) {
+            return;
+        }
+    }
+    update_option( 'bihrwi_logs_migrated', 1 );
+}, 1 );
+
 class BihrWI_Logger {
 
     const LEVEL_DEBUG = 0;
@@ -86,6 +111,9 @@ class BihrWI_Logger {
 
     public function log( $message ): void {
         $date = function_exists( 'wp_date' ) ? wp_date( 'Y-m-d H:i:s' ) : current_time( 'mysql' );
+        $message = preg_replace( '~(https?://[^?\\s]+)\\?[^\\s]+~i', '$1?[masqué]', (string) $message );
+        $message = preg_replace( '~(Bearer\\s+|(?:password|access_token|api_key|client_secret)["\\s:=]+)[^"\\s,]+~i', '$1[masqué]', $message );
+        $message = str_replace( array( "\r", "\n" ), ' ', $message );
         $line = "[$date] $message" . PHP_EOL;
 
         if ( $this->buffering ) {
@@ -117,9 +145,7 @@ class BihrWI_Logger {
         $rotated = $this->log_file . '.' . gmdate( 'Ymd-His' ) . '.rotated';
         rename( $this->log_file, $rotated );
 
-        $pattern = dirname( $this->log_file ) . DIRECTORY_SEPARATOR
-                 . pathinfo( $this->log_file, PATHINFO_FILENAME )
-                 . '.????-??-??-*.*';
+        $pattern = $this->log_file . '.????????-??????.rotated';
 
         $rotated_files = glob( $pattern );
         if ( is_array( $rotated_files ) && count( $rotated_files ) > 5 ) {
@@ -135,7 +161,8 @@ class BihrWI_Logger {
         if ( ! file_exists( $this->log_file ) ) {
             return '';
         }
-        $content = file_get_contents( $this->log_file );
+        $size = filesize( $this->log_file );
+        $content = file_get_contents( $this->log_file, false, null, max( 0, $size - 524288 ), 524288 );
         return false === $content ? '' : $content;
     }
 

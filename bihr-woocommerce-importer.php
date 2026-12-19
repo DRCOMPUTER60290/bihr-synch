@@ -4,7 +4,7 @@
  * Description: Import des catalogues Bihr (Prix, Images, Attributs, Stocks) et création de produits dans votre boutique en ligne.
  * Author: DrComputer60290 - Albert Benjamin
  * Author URI: https://drcomputer60290.fr
- * Version: 2.0.0
+ * Version: 2.3.0
  * Text Domain: bihr-synch
  * Domain Path: /languages
  * License: GPLv2 or later
@@ -75,10 +75,20 @@ if ( ! function_exists( 'bwi_fs' ) ) {
     do_action( 'bwi_fs_loaded' );
 }
 // Constantes
-define( 'BIHRWI_VERSION', '2.1.0' );
+define( 'BIHRWI_VERSION', '2.3.0' );
 define( 'BIHRWI_PLUGIN_DIR', plugin_dir_path( __FILE__ ) );
 define( 'BIHRWI_PLUGIN_URL', plugin_dir_url( __FILE__ ) );
-define( 'BIHRWI_LOG_FILE', WP_CONTENT_DIR . '/uploads/bihr-import/bihr-import.log' );
+// Une installation peut placer ses journaux hors de la racine publique.
+if ( ! defined( 'BIHRWI_LOG_DIR' ) ) {
+    define( 'BIHRWI_LOG_DIR', WP_CONTENT_DIR . '/uploads/bihr-import' );
+}
+$bihr_log_id = get_option( 'bihrwi_log_id' );
+if ( ! $bihr_log_id ) {
+    add_option( 'bihrwi_log_id', bin2hex( random_bytes( 20 ) ), '', true );
+    $bihr_log_id = get_option( 'bihrwi_log_id' );
+}
+define( 'BIHRWI_LOG_FILE', BIHRWI_LOG_DIR . '/bihr-' . $bihr_log_id . '.log' );
+unset( $bihr_log_id );
 define( 'BIHRWI_IMAGE_BASE_URL', 'https://api.mybihr.com' );
 define( 'BIHRWI_BATCH_SIZE', 50 );
 define( 'BIHRWI_MAX_BATCH_SIZE', 100 );
@@ -107,9 +117,14 @@ require_once BIHRWI_PLUGIN_DIR . 'includes/class-bihr-product-validator.php';
 require_once BIHRWI_PLUGIN_DIR . 'includes/class-bihr-rate-limiter.php';
 require_once BIHRWI_PLUGIN_DIR . 'includes/class-bihr-csv-parser.php';
 require_once BIHRWI_PLUGIN_DIR . 'admin/class-bihr-admin-category-ajax.php';
+require_once BIHRWI_PLUGIN_DIR . 'includes/class-bihr-connection.php';
+require_once BIHRWI_PLUGIN_DIR . 'includes/class-bihr-stock-schedule.php';
 require_once BIHRWI_PLUGIN_DIR . 'admin/class-bihr-admin.php';
+require_once BIHRWI_PLUGIN_DIR . 'admin/class-bihr-setup.php';
+BihrWI_Setup::register();
 require_once BIHRWI_PLUGIN_DIR . 'includes/class-bihr-image-queue.php';
-add_action( BihrWI_Image_Queue::HOOK, array( 'BihrWI_Image_Queue', 'cron' ) );
+require_once BIHRWI_PLUGIN_DIR . 'includes/class-bihr-tasks.php';
+BihrWI_Tasks::register();
 require_once BIHRWI_PLUGIN_DIR . 'admin/class-bihr-tools.php';
 require_once BIHRWI_PLUGIN_DIR . 'includes/class-bihr-rest-controller.php';
 require_once BIHRWI_PLUGIN_DIR . 'includes/class-bihr-schema.php';
@@ -130,16 +145,14 @@ register_activation_hook( __FILE__, 'bihrwi_activate_plugin' );
 
 function bihrwi_activate_plugin() {
     // Dossier logs
-    $log_dir = dirname( BIHRWI_LOG_FILE );
+    $log_dir = WP_CONTENT_DIR . '/uploads/bihr-import';
     if ( ! file_exists( $log_dir ) ) {
         wp_mkdir_p( $log_dir );
     }
     require_once ABSPATH . 'wp-admin/includes/file.php';
     WP_Filesystem();
     global $wp_filesystem;
-    if ( ! file_exists( BIHRWI_LOG_FILE ) ) {
-        $wp_filesystem->put_contents( BIHRWI_LOG_FILE, '' );
-    }
+
     // Protéger le dossier contre l'accès web direct et l'exécution PHP
     if ( ! $wp_filesystem->exists( $log_dir . '/.htaccess' ) ) {
         $wp_filesystem->put_contents( $log_dir . '/.htaccess', "deny from all\n" );
@@ -184,7 +197,19 @@ add_filter( 'cron_schedules', function( $schedules ) {
 } );
 
 // Hook cron pour vérifier l'état du catalog Prices
-add_action( 'bihrwi_check_prices_catalog_event', 'bihrwi_check_prices_catalog' );
+add_action( 'bihrwi_check_prices_catalog_event', function() {
+    $key = 'bihrwi_lock_prices';
+    $token = BihrWI_Tasks::acquire( $key );
+    if ( ! $token ) {
+        BihrWI_Tasks::later( 'bihrwi_check_prices_catalog_event', 300 );
+        return;
+    }
+    try {
+        bihrwi_check_prices_catalog();
+    } finally {
+        BihrWI_Tasks::release( $key, $token );
+    }
+} );
 
 /**
  * Vérifie en tâche de fond (CRON) si le catalog Prices est prêt,
@@ -217,6 +242,10 @@ function bihrwi_check_prices_catalog() {
             return;
         }
 
+        // Même une erreur réseau consomme une tentative et conserve une reprise.
+        $status_data['attempts'] = $attempts;
+        update_option( 'bihrwi_prices_generation', $status_data );
+        BihrWI_Tasks::later( 'bihrwi_check_prices_catalog_event', 300 );
         $status_response = $api->get_catalog_status( $ticket_id );
         if ( empty( $status_response['status'] ) ) {
             $logger->log( 'CRON: Réponse status invalide pour Prices.' );
@@ -287,8 +316,10 @@ function bihrwi_check_prices_catalog() {
                 }
             } else {
                 $logger->log( 'CRON: Échec du téléchargement du fichier Prices.' );
+                return;
             }
 
+            wp_clear_scheduled_hook( 'bihrwi_check_prices_catalog_event' );
             // Génération terminée, on nettoie
             delete_option( 'bihrwi_prices_generation' );
         }

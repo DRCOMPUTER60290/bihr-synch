@@ -20,8 +20,8 @@ class BihrWI_REST_Controller {
             'callback'            => array( $this, 'get_products' ),
             'permission_callback' => array( $this, 'check_admin_permission' ),
             'args'                => array(
-                'page'     => array( 'type' => 'integer', 'default' => 1 ),
-                'per_page' => array( 'type' => 'integer', 'default' => 50, 'maximum' => 200 ),
+                'page'     => array( 'type' => 'integer', 'minimum' => 1, 'default' => 1 ),
+                'per_page' => array( 'type' => 'integer', 'minimum' => 1, 'default' => 50, 'maximum' => 200 ),
                 'search'   => array( 'type' => 'string' ),
                 'cat_l1'   => array( 'type' => 'string' ),
                 'cat_l2'   => array( 'type' => 'string' ),
@@ -51,7 +51,10 @@ class BihrWI_REST_Controller {
             'args'                => array(
                 'ids' => array(
                     'type'  => 'array',
-                    'items' => array( 'type' => 'integer' ),
+                    'required' => true,
+                    'minItems' => 1,
+                    'maxItems' => BIHRWI_MAX_BATCH_SIZE,
+                    'items' => array( 'type' => 'integer', 'minimum' => 1 ),
                 ),
             ),
         ) );
@@ -290,7 +293,8 @@ class BihrWI_REST_Controller {
                 500
             );
         } catch ( Exception $e ) {
-            return $this->rest_error( $e->getMessage(), 500 );
+            $this->logger->error( 'REST BIHR — ' . $e->getMessage() );
+            return $this->rest_error( 'Opération BIHR impossible. Consultez les journaux.', 500 );
         }
     }
 
@@ -309,7 +313,7 @@ class BihrWI_REST_Controller {
                     $results['errors'][] = array( 'id' => $id, 'error' => 'Échec import' );
                 }
             } catch ( Exception $e ) {
-                $results['errors'][] = array( 'id' => $id, 'error' => $e->getMessage() );
+                $results['errors'][] = array( 'id' => $id, 'error' => 'Échec import' );
             }
         }
 
@@ -329,35 +333,17 @@ class BihrWI_REST_Controller {
     }
 
     public function sync_stock( WP_REST_Request $request ) {
-        $logger = $this->logger;
-        $api    = $this->get_api_client();
-
-        global $wpdb;
-        $products = $wpdb->get_results(
-            "SELECT p.ID, pm.meta_value as product_code
-            FROM {$wpdb->posts} p
-            INNER JOIN {$wpdb->postmeta} pm ON p.ID = pm.post_id AND pm.meta_key = '_bihr_product_code'
-            WHERE p.post_type = 'product' AND p.post_status = 'publish'
-            LIMIT 50",
-            ARRAY_A
-        );
-
-        $updated = 0;
-        foreach ( $products as $product ) {
-            if ( empty( $product['product_code'] ) ) {
-                continue;
+        try {
+            $job = BihrWI_Tasks::stock( true );
+            if ( false === $job ) {
+                return $this->rest_error( 'Lot de stocks en cours.', 409 );
             }
-            $stock = $api->get_real_time_stock( $product['product_code'] );
-            if ( false !== $stock && isset( $stock['stock_level'] ) ) {
-                wc_update_product_stock( $product['ID'], (int) $stock['stock_level'] );
-                $updated++;
-            }
+            $job['processed'] = $job['success'] + $job['failed'];
+            $job['updated'] = $job['success'];
+            return $this->rest_success( $job, $job['active'] ? 202 : 200 );
+        } catch ( Throwable $error ) {
+            return $this->rest_error( 'Impossible de synchroniser les stocks.', 503 );
         }
-
-        return $this->rest_success( array(
-            'processed' => count( $products ),
-            'updated'   => $updated,
-        ) );
     }
 
     public function get_order_sync_status( WP_REST_Request $request ) {
@@ -385,14 +371,11 @@ class BihrWI_REST_Controller {
         $order_sync = new BihrWI_Order_Sync( $this->logger, $api );
 
         ob_start();
-        $order_sync->sync_order_to_bihr( $order_id, array(), $order, 'REST-' . $order_id . '-' . time() );
+        $synced = $order_sync->sync_order_to_bihr( $order_id, array(), $order, 'REST-' . $order_id . '-' . time() );
         ob_end_clean();
 
-        if ( get_post_meta( $order_id, '_bihr_order_sync_failed', true ) ) {
-            return $this->rest_error(
-                get_post_meta( $order_id, '_bihr_sync_error', true ) ?: __( 'Échec de la synchronisation.', 'bihr-synch' ),
-                500
-            );
+        if ( ! $synced ) {
+            return $this->rest_error( 'Commande non synchronisée. Vérifiez son statut et les journaux BIHR.', 409 );
         }
 
         return $this->rest_success( array(
@@ -452,29 +435,30 @@ class BihrWI_REST_Controller {
         global $wpdb;
         $table = $wpdb->prefix . 'bihr_products';
 
-        $l1 = $wpdb->get_col( "SELECT DISTINCT cat_l1 FROM `$table` WHERE cat_l1 IS NOT NULL AND cat_l1 != '' ORDER BY cat_l1" );
-
-        $result = array();
-        foreach ( $l1 as $c1 ) {
-            $l2 = $wpdb->get_col(
-                $wpdb->prepare( "SELECT DISTINCT cat_l2 FROM `$table` WHERE cat_l1 = %s AND cat_l2 IS NOT NULL AND cat_l2 != '' ORDER BY cat_l2", $c1 )
-            );
-            $children = array();
-            foreach ( $l2 as $c2 ) {
-                $l3 = $wpdb->get_col(
-                    $wpdb->prepare( "SELECT DISTINCT cat_l3 FROM `$table` WHERE cat_l1 = %s AND cat_l2 = %s AND cat_l3 IS NOT NULL AND cat_l3 != '' ORDER BY cat_l3", $c1, $c2 )
-                );
-                $children[] = array(
-                    'name'     => $c2,
-                    'children' => array_map( function( $c ) { return array( 'name' => $c ); }, $l3 ),
-                );
+        $rows = $wpdb->get_results(
+            "SELECT DISTINCT cat_l1, cat_l2, cat_l3 FROM `$table`
+             WHERE cat_l1 IS NOT NULL AND cat_l1 <> '' ORDER BY cat_l1, cat_l2, cat_l3"
+        );
+        $tree = array();
+        foreach ( $rows as $row ) {
+            $tree[ $row->cat_l1 ] = $tree[ $row->cat_l1 ] ?? array();
+            if ( '' !== (string) $row->cat_l2 ) {
+                $children = &$tree[ $row->cat_l1 ][ $row->cat_l2 ];
+                $children = $children ?? array();
+                if ( '' !== (string) $row->cat_l3 ) {
+                    $children[] = array( 'name' => $row->cat_l3 );
+                }
+                unset( $children );
             }
-            $result[] = array(
-                'name'     => $c1,
-                'children' => $children,
-            );
         }
-
+        $result = array();
+        foreach ( $tree as $name => $groups ) {
+            $children = array();
+            foreach ( $groups as $group => $leaves ) {
+                $children[] = array( 'name' => (string) $group, 'children' => $leaves );
+            }
+            $result[] = array( 'name' => (string) $name, 'children' => $children );
+        }
         return $this->rest_success( $result );
     }
 
@@ -487,7 +471,8 @@ class BihrWI_REST_Controller {
                 'result'  => $result,
             ) );
         } catch ( Exception $e ) {
-            return $this->rest_error( $e->getMessage(), 500 );
+            $this->logger->error( 'REST BIHR — ' . $e->getMessage() );
+            return $this->rest_error( 'Opération BIHR impossible. Consultez les journaux.', 500 );
         }
     }
 
@@ -506,7 +491,8 @@ class BihrWI_REST_Controller {
                 ),
             ) );
         } catch ( Exception $e ) {
-            return $this->rest_error( $e->getMessage(), 500 );
+            $this->logger->error( 'REST BIHR — ' . $e->getMessage() );
+            return $this->rest_error( 'Opération BIHR impossible. Consultez les journaux.', 500 );
         }
     }
 
@@ -519,29 +505,29 @@ class BihrWI_REST_Controller {
                 'message'  => sprintf( __( '%d produits consolidés.', 'bihr-synch' ), $total ),
             ) );
         } catch ( Exception $e ) {
-            return $this->rest_error( $e->getMessage(), 500 );
+            $this->logger->error( 'REST BIHR — ' . $e->getMessage() );
+            return $this->rest_error( 'Opération BIHR impossible. Consultez les journaux.', 500 );
         }
     }
 
     public function count_pending_images( WP_REST_Request $request ) {
-        global $wpdb;
-        $count = (int) $wpdb->get_var(
-            "SELECT COUNT(DISTINCT post_id) FROM {$wpdb->postmeta}
-             WHERE meta_key = '_bihr_pending_image_url'"
-        );
-        return $this->rest_success( array( 'pending' => $count ) );
+        $status = BihrWI_Image_Queue::status();
+        return $this->rest_success( array( 'pending' => $status['remaining'] ) + $status );
     }
 
     public function download_images( WP_REST_Request $request ) {
-        $sync = $this->get_sync();
         try {
-            $remaining = $sync->download_pending_images_parallel( 50, 5 );
-            return $this->rest_success( array(
-                'remaining' => $remaining,
-                'message'   => sprintf( __( 'Images téléchargées (restant: %d).', 'bihr-synch' ), $remaining ),
-            ) );
-        } catch ( Exception $e ) {
-            return $this->rest_error( $e->getMessage(), 500 );
+            $status = BihrWI_Image_Queue::status();
+            if ( ! $status['started'] || $status['stopped'] ) {
+                $status = BihrWI_Image_Queue::run( true );
+            }
+            if ( $status['remaining'] && empty( $status['busy'] ) ) {
+                $status = BihrWI_Image_Queue::run();
+            }
+            $status['message'] = sprintf( '%d image(s) en attente.', $status['remaining'] );
+            return $this->rest_success( $status );
+        } catch ( Throwable $error ) {
+            return $this->rest_error( 'File des images indisponible.', 503 );
         }
     }
 }

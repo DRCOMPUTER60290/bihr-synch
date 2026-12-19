@@ -33,7 +33,7 @@ $synced_products = (int) get_option( 'bihrwi_synced_products_count', 0 );
 
     <!-- Header avec toggle mode -->
     <div class="bihr-header">
-        <h1>🚀 <?php esc_html_e( 'BIHR WooCommerce Importer', 'bihr-synch' ); ?></h1>
+        <h1><?php esc_html_e( 'BIHR WooCommerce Importer', 'bihr-synch' ); ?></h1>
         
         <div class="bihr-mode-toggle">
             <label>
@@ -45,15 +45,27 @@ $synced_products = (int) get_option( 'bihrwi_synced_products_count', 0 );
         </div>
     </div>
 
+    <?php if ( current_user_can( 'manage_options' ) ) :
+        $setup_progress = get_user_meta( get_current_user_id(), BihrWI_Setup::META, true );
+        $resume_setup = $setup_progress && 'done' !== $setup_progress;
+        if ( 'done' === $setup_progress && isset( $_GET['bihr_setup_done'] ) ) : ?>
+            <div class="notice notice-success"><p>Configuration enregistrée. <a href="<?php echo esc_url( admin_url( 'admin.php?page=bihr-products' ) ); ?>">Ouvrir le catalogue</a></p></div>
+        <?php elseif ( $resume_setup || ( ! $setup_progress && ! get_option( 'bihrwi_username' ) ) ) : ?>
+            <div class="notice notice-info"><p><a class="button button-primary" href="<?php echo esc_url( admin_url( 'admin.php?page=bihr-setup' ) ); ?>"><?php echo $resume_setup ? 'Reprendre la configuration' : 'Configurer BIHR en 4 étapes'; ?></a></p></div>
+        <?php endif; ?>
+    <?php endif; ?>
+
+    <?php include BIHRWI_PLUGIN_DIR . 'admin/views/tasks.php'; ?>
+
     <!-- Bienvenue pour nouveaux utilisateurs -->
     <?php if ( ! $is_authenticated ) : ?>
     <div class="bihr-welcome-banner">
         <div class="welcome-content">
             <h2>👋 Bienvenue dans BIHR WooCommerce Importer !</h2>
             <p>Connectez-vous à l'API BIHR pour commencer à synchroniser vos produits et commandes.</p>
-            <a href="<?php echo esc_url( add_query_arg( 'page', 'bihr-auth', admin_url( 'admin.php' ) ) ); ?>" class="button button-primary button-large">
+            <?php if ( current_user_can( 'manage_options' ) ) : ?><a href="<?php echo esc_url( add_query_arg( 'page', 'bihr-auth', admin_url( 'admin.php' ) ) ); ?>" class="button button-primary button-large">
                 🔐 Se connecter à BIHR
-            </a>
+            </a><?php endif; ?>
         </div>
         <div class="welcome-icon">🔌</div>
     </div>
@@ -88,14 +100,14 @@ $synced_products = (int) get_option( 'bihrwi_synced_products_count', 0 );
             <?php if ( $is_authenticated ) : ?>
             <div class="status-actions">
                 <a class="status-action button-success" aria-disabled="true">✅ <?php esc_html_e( 'Connecté', 'bihr-synch' ); ?></a>
-                <a href="<?php echo esc_url( add_query_arg( 'page', 'bihr-auth', admin_url( 'admin.php' ) ) ); ?>" class="status-action-link">
+                <?php if ( current_user_can( 'manage_options' ) ) : ?><a href="<?php echo esc_url( add_query_arg( 'page', 'bihr-auth', admin_url( 'admin.php' ) ) ); ?>" class="status-action-link">
                     <?php esc_html_e( 'Modifier', 'bihr-synch' ); ?>
-                </a>
+                </a><?php endif; ?>
             </div>
             <?php else : ?>
-            <a href="<?php echo esc_url( add_query_arg( 'page', 'bihr-auth', admin_url( 'admin.php' ) ) ); ?>" class="status-action button-primary">
+            <?php if ( current_user_can( 'manage_options' ) ) : ?><a href="<?php echo esc_url( add_query_arg( 'page', 'bihr-auth', admin_url( 'admin.php' ) ) ); ?>" class="status-action button-primary">
                 <?php esc_html_e( 'Se connecter', 'bihr-synch' ); ?>
-            </a>
+            </a><?php endif; ?>
             <?php endif; ?>
         </div>
 
@@ -142,9 +154,9 @@ $synced_products = (int) get_option( 'bihrwi_synced_products_count', 0 );
                     <h3><?php esc_html_e( 'Se connecter à BIHR', 'bihr-synch' ); ?></h3>
                     <p><?php esc_html_e( 'Authentifiez-vous avec vos identifiants BIHR pour accéder à vos produits.', 'bihr-synch' ); ?></p>
                     <?php if ( ! $is_authenticated ) : ?>
-                    <a href="<?php echo esc_url( add_query_arg( 'page', 'bihr-auth', admin_url( 'admin.php' ) ) ); ?>" class="button button-primary">
+                    <?php if ( current_user_can( 'manage_options' ) ) : ?><a href="<?php echo esc_url( add_query_arg( 'page', 'bihr-auth', admin_url( 'admin.php' ) ) ); ?>" class="button button-primary">
                         🔐 <?php esc_html_e( 'Se connecter', 'bihr-synch' ); ?>
-                    </a>
+                    </a><?php endif; ?>
                     <?php else : ?>
                     <a class="button button-success" aria-disabled="true">✅ <?php esc_html_e( 'Connecté', 'bihr-synch' ); ?></a>
                     <?php endif; ?>
@@ -185,9 +197,9 @@ $synced_products = (int) get_option( 'bihrwi_synced_products_count', 0 );
                 <div class="action-icon">🔐</div>
                 <h3><?php esc_html_e( 'Authentification', 'bihr-synch' ); ?></h3>
                 <p><?php esc_html_e( 'Gérer votre connexion BIHR', 'bihr-synch' ); ?></p>
-                <a href="<?php echo esc_url( add_query_arg( 'page', 'bihr-auth', admin_url( 'admin.php' ) ) ); ?>" class="button">
+                <?php if ( current_user_can( 'manage_options' ) ) : ?><a href="<?php echo esc_url( add_query_arg( 'page', 'bihr-auth', admin_url( 'admin.php' ) ) ); ?>" class="button">
                     <?php esc_html_e( 'Ouvrir', 'bihr-synch' ); ?>
-                </a>
+                </a><?php endif; ?>
             </div>
 
             <div class="action-card">
@@ -221,9 +233,9 @@ $synced_products = (int) get_option( 'bihrwi_synced_products_count', 0 );
                 <div class="action-icon">📊</div>
                 <h3><?php esc_html_e( 'Logs & Monitoring', 'bihr-synch' ); ?></h3>
                 <p><?php esc_html_e( 'Voir l\'historique des opérations', 'bihr-synch' ); ?></p>
-                <a href="<?php echo esc_url( add_query_arg( 'page', 'bihr-logs', admin_url( 'admin.php' ) ) ); ?>" class="button">
+                <?php if ( current_user_can( 'manage_options' ) ) : ?><a href="<?php echo esc_url( add_query_arg( 'page', 'bihr-logs', admin_url( 'admin.php' ) ) ); ?>" class="button">
                     <?php esc_html_e( 'Voir Logs', 'bihr-synch' ); ?>
-                </a>
+                </a><?php endif; ?>
             </div>
 
             <div class="action-card">

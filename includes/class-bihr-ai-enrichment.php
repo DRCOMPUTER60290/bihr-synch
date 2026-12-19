@@ -164,6 +164,7 @@ class BihrWI_AI_Enrichment {
             'timeout' => 60,
         );
 
+        $args['redirection'] = 0;
         $response = wp_remote_post( $endpoint, $args );
 
         if ( is_wp_error( $response ) ) {

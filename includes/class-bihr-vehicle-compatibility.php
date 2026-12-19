@@ -459,7 +459,11 @@ class BihrWI_Vehicle_Compatibility {
             delete_transient( $transient_key );
             // Réactiver les index à la fin
             $wpdb->query( "ALTER TABLE {$this->compatibility_table} ENABLE KEYS" );
-            wp_cache_flush();
+            if ( function_exists( 'wp_cache_supports' ) && wp_cache_supports( 'flush_runtime' ) ) {
+                wp_cache_flush_runtime();
+            } elseif ( ! wp_using_ext_object_cache() ) {
+                wp_cache_flush();
+            }
         }
 
         return array(
@@ -1006,7 +1010,11 @@ class BihrWI_Vehicle_Compatibility {
         if ( $is_complete ) {
             delete_transient( $transient_key );
             $wpdb->query( "ALTER TABLE {$this->compatibility_table} ENABLE KEYS" );
-            wp_cache_flush();
+            if ( function_exists( 'wp_cache_supports' ) && wp_cache_supports( 'flush_runtime' ) ) {
+                wp_cache_flush_runtime();
+            } elseif ( ! wp_using_ext_object_cache() ) {
+                wp_cache_flush();
+            }
         }
 
         return array(

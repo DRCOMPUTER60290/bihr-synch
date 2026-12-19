@@ -31,6 +31,7 @@ class BihrWI_Image_Queue {
             'remaining' => (int) $remaining,
             'done'      => $state['done'],
             'total'     => $state['done'] + (int) $remaining,
+            'last_error' => $state['last_error'] ?? '',
             'failed'    => min( $state['failed'], (int) $remaining ),
             'started'   => $state['active'],
             'stopped'   => (bool) get_option( self::STOP ),
@@ -47,7 +48,7 @@ class BihrWI_Image_Queue {
 
     public static function schedule() {
         if ( ! get_option( self::STOP ) && ! wp_next_scheduled( self::HOOK ) ) {
-            wp_schedule_single_event( time() + 10, self::HOOK );
+            BihrWI_Tasks::later( self::HOOK );
         }
     }
 
@@ -58,21 +59,7 @@ class BihrWI_Image_Queue {
     }
 
     public static function run( $start = false, $background = false ) {
-        global $wpdb;
-        // La clé unique de wp_options arbitre entre cron et onglets. Un processus
-        // interrompu laisse un verrou récupérable après trois minutes.
-        $token = time() . ':' . wp_generate_uuid4();
-        $wpdb->query( $wpdb->prepare(
-            "DELETE FROM {$wpdb->options} WHERE option_name = %s AND option_value < %s",
-            self::LOCK, (string) ( time() - 180 )
-        ) );
-        $locked = $wpdb->query( $wpdb->prepare(
-            "INSERT IGNORE INTO {$wpdb->options} (option_name, option_value, autoload) VALUES (%s, %s, 'no')",
-            self::LOCK, $token
-        ) );
-        if ( false === $locked ) {
-            throw new RuntimeException( 'Verrouillage des images impossible.' );
-        }
+        $locked = BihrWI_Tasks::acquire( self::LOCK, 180 );
         if ( ! $locked ) {
             self::schedule();
             return array( 'busy' => true ) + self::status();
@@ -84,7 +71,7 @@ class BihrWI_Image_Queue {
             } elseif ( get_option( self::STOP ) || ( ! $background && ! $state['active'] ) ) {
                 return self::status();
             }
-            if ( ! $state['active'] ) {
+            if ( ! $state['active'] || ( $start && ! $state['done'] && $state['failed'] >= 8 ) ) {
                 $state = array( 'cursor' => 0, 'done' => 0, 'failed' => 0, 'active' => true );
             }
             delete_option( 'bihrwi_image_dl_total' );
@@ -102,10 +89,7 @@ class BihrWI_Image_Queue {
             }
             return $status;
         } finally {
-            $wpdb->query( $wpdb->prepare(
-                "DELETE FROM {$wpdb->options} WHERE option_name = %s AND option_value = %s",
-                self::LOCK, $token
-            ) );
+            BihrWI_Tasks::release( self::LOCK, $locked );
         }
     }
 
@@ -126,7 +110,7 @@ class BihrWI_Image_Queue {
             update_option( self::STATE, $state, false );
             return;
         }
-        $sync = new BihrWI_Product_Sync( new BihrWI_Logger() );
+        $sync = new BihrWI_Product_Images( new BihrWI_Logger() );
         $deadline = microtime( true ) + ( $background ? 15 : 3 );
         foreach ( $rows as $row ) {
             if ( get_option( self::STOP ) ) {
@@ -136,10 +120,16 @@ class BihrWI_Image_Queue {
                 ++$state['done'];
             } else {
                 ++$state['failed'];
+                $state['last_error'] = 'Produit #' . $row->post_id . ' — ' . $sync->last_image_error();
+                // Éviter de parcourir tout le catalogue si aucun téléchargement ne réussit.
+                if ( ! $state['done'] && $state['failed'] >= 8 ) {
+                    $state['active'] = false;
+                    $state['last_error'] .= ' Arrêt automatique après 8 échecs sans succès.';
+                }
             }
             $state['cursor'] = (int) $row->meta_id;
             update_option( self::STATE, $state, false );
-            if ( microtime( true ) >= $deadline ) {
+            if ( ! $state['active'] || microtime( true ) >= $deadline ) {
                 break;
             }
         }

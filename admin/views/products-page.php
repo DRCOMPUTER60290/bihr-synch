@@ -76,6 +76,8 @@ $prices_last_run  = get_option( 'bihrwi_prices_last_run', '' );
         </div>
     </div>
 
+    <?php include BIHRWI_PLUGIN_DIR . 'admin/views/tasks.php'; ?>
+
     <?php if ( ! empty( $bihrwi_debug ) && current_user_can( 'manage_woocommerce' ) ) : ?>
         <div class="notice notice-info" style="padding:10px;">
             <p style="margin:0;"><strong>BIHR Debug</strong></p>
@@ -1694,8 +1696,8 @@ $prices_last_run  = get_option( 'bihrwi_prices_last_run', '' );
                 $('#bihr-bi-stats').text('');
                 $('#bihr-browser-import-btn').prop('disabled', true);
                 var skipAiResume = $('#bihr-skip-ai').is(':checked') ? '1' : '0';
-                bihrBIActiveWorkers = 4;
-                for (var i = 0; i < 4; i++) { runNextChunk(nonce, skipAiResume); }
+                bihrBIActiveWorkers = 1;
+                runNextChunk(nonce, skipAiResume);
             });
 
             $('#bihr-resume-cancel-btn').on('click', function() {
@@ -1747,8 +1749,8 @@ $prices_last_run  = get_option( 'bihrwi_prices_last_run', '' );
                         }
                         $('#bihr-bi-label').text(resp.data.message + ' — démarrage…');
                         var skipAi = $('#bihr-skip-ai').is(':checked') ? '1' : '0';
-                        bihrBIActiveWorkers = 4;
-                        for (var j = 0; j < 4; j++) { runNextChunk(nonce, skipAi); }
+                        bihrBIActiveWorkers = 1;
+                        runNextChunk(nonce, skipAi);
                     })
                     .fail(function() {
                         $('#bihr-bi-label').text('Erreur réseau lors de l\'initialisation.');
@@ -1840,12 +1842,7 @@ $prices_last_run  = get_option( 'bihrwi_prices_last_run', '' );
                             return;
                         }
 
-                        // ETA : 4 workers × capacité par chunk
-                        var ppc    = skipAi === '1' ? 100 : 10;
-                        var spc    = skipAi === '1' ? 1.5 : 3;
-                        var etaMin = d.pending > 0 ? Math.round(d.pending / (4 * ppc) * spc / 60) : 0;
-                        var etaStr = etaMin > 0 ? ' (~' + etaMin + ' min restantes)' : '';
-                        $('#bihr-bi-label').text('Import en cours' + aiLabel + '…' + etaStr);
+                        $('#bihr-bi-label').text('Import en cours' + aiLabel + '…');
                         setTimeout(function() { runNextChunk(nonce, skipAi); }, 200);
                     },
                     error: function() {

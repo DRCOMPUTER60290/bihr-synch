@@ -2,10 +2,20 @@
 
 Plugin WordPress pour la synchronisation automatique des produits BIHR avec WooCommerce.
 
+## Première configuration
+
+Avec un compte administrateur, ouvrir **BIHR → Assistant de configuration**. Les quatre étapes vérifient les prérequis, testent la connexion BIHR, règlent les stocks et récapitulent les choix. On peut quitter puis reprendre depuis le même compte WordPress. Les réglages validés s’appliquent à toute la boutique.
+
+Sur une boutique déjà configurée, cette procédure est facultative. Garder le même identifiant et laisser le champ du mot de passe vide pour tester l’accès existant. Le test appelle BIHR directement, même si un jeton valide est en cache. En cas de refus, les identifiants précédents restent disponibles.
+
+Choisir **Conserver le réglage actuel** pour ne pas modifier la planification. Les options quotidiennes et hebdomadaires utilisent le fuseau de la boutique. La planification hebdomadaire démarre le dimanche. Une tâche déjà commencée peut finir après la désactivation des passages futurs.
+
+À la première connexion sans réglages de commande existants, la transmission et la validation automatiques sont désactivées. Les activer séparément dans **BIHR → Paramètres Commandes** si nécessaire. L’assistant ne déclenche aucun achat ni import.
+
 ## 📋 Informations
 
 **Plugin:** BIHR WooCommerce Importer  
-**Version:** 1.4.0  
+**Version** 2.3.0
 **Auteur:** DrComputer60290 - Albert Benjamin  
 **Entreprise:** DrComputer60290  
 **Site web:** [drcomputer60290.fr](https://drcomputer60290.fr)  
@@ -610,7 +620,9 @@ bihr-woocommerce-importer/
 ├── update-schema.sql                 # Script de mise à jour DB
 │
 ├── admin/                            # Interface d'administration
-│   ├── class-bihr-admin.php         # Contrôleur principal
+│   ├── class-bihr-admin.php         # Menus et enregistrement des actions
+│   ├── class-bihr-setup.php         # Parcours de configuration
+│   ├── modules/                     # Gestionnaires regroupés par domaine
 │   ├── css/
 │   │   └── bihr-admin.css           # Styles (progress bars, filtres)
 │   ├── js/
@@ -630,7 +642,11 @@ bihr-woocommerce-importer/
     ├── class-bihr-api-client.php    # Client API BIHR (OAuth)
     ├── class-bihr-logger.php        # Système de logs
     ├── class-bihr-order-sync.php    # Synchronisation des commandes
-  ├── class-bihr-product-sync.php  # Parsing CSV, fusion, import WooCommerce
+    ├── class-bihr-connection.php    # Validation et stockage des identifiants
+    ├── class-bihr-stock-schedule.php # Planification des stocks
+    ├── class-bihr-product-images.php # Téléchargement et association des images
+    ├── class-bihr-product-sync.php  # Import WooCommerce et méthodes de compatibilité
+    ├── modules/                     # Catalogue, archivage, filtres, recherche et marges
   ├── class-bihr-vehicle-compatibility.php # Compatibilité véhicules
   └── class-bihr-vehicle-filter.php # Filtre véhicule frontend
 ```
@@ -768,7 +784,7 @@ Oui. Sans clé OpenAI, le plugin utilisera les descriptions des catalogues CSV.
 
 ### Comment gérer les catégories personnalisées ?
 
-Modifiez la fonction `get_category_mapping()` dans `class-bihr-product-sync.php` pour ajouter vos propres mappings.
+Modifiez la fonction `get_category_mapping()` dans `includes/class-bihr-csv-parser.php` pour ajouter vos propres mappings.
 
 ### Que faire en cas d'erreur d'import ?
 
@@ -788,7 +804,7 @@ Oui. Modifiez la fonction `import_to_woocommerce()` pour ajouter une marge ou ca
 ### Comment ajouter de nouveaux filtres ?
 
 1. Ajoutez le champ dans `products-page.php`
-2. Modifiez `get_products()` dans `class-bihr-product-sync.php`
+2. Modifiez `get_products()` dans `includes/modules/trait-product-filters.php`
 3. Ajoutez la logique SQL dans la clause WHERE
 
 ### Le plugin est-il compatible avec WPML ?
