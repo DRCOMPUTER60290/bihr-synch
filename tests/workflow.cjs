@@ -12,7 +12,7 @@ window.fetch = async (_, { body }) => {
     const state = {status:'idle',start:'running',pause:'paused',resume:'running'}[cmd];
     return {json:async () => ({success:true,data:{state,percent:state==='idle'?0:22,label:'Import'}})};
 };
-window.eval(fs.readFileSync(__dirname + '/../admin/js/console.js','utf8'));
+window.eval(fs.readFileSync(__dirname + '/../admin/js/workflow.js','utf8'));
 (async () => {
     for (const action of ['start','pause','resume']) {
         await new Promise(resolve => setImmediate(resolve));
@@ -24,5 +24,5 @@ window.eval(fs.readFileSync(__dirname + '/../admin/js/console.js','utf8'));
     assert.deepEqual(actions,['status','start','pause','resume']);
     assert.equal(window.document.querySelector('progress').value,22);
     window.close();
-    console.log('Console OK');
+    console.log('Synchronisation OK');
 })();

@@ -1,6 +1,6 @@
 {
     "name": "bihr-synch",
-    "version": "3.0.0",
+    "version": "3.0.1",
     "description": "BIHR WooCommerce Importer - Gutenberg blocks and admin scripts",
     "private": true,
     "scripts": {

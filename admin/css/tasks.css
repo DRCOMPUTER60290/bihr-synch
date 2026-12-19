@@ -29,3 +29,10 @@
 .bihr-jobs .has-error small {color:#963609;font-weight:600}
 .bihr-jobs .has-error progress {accent-color:#b64310}
 @media(max-width:600px){.bihr-activity {padding:12px}.bihr-activity header h2 {width:100%}}
+
+.bihr-workflow {background:white;border:1px solid var(--bihr-border);border-radius:9px;padding:14px 18px;margin:16px 0}
+.bihr-workflow summary {cursor:pointer;font-weight:600;color:var(--bihr-ink)}
+.bihr-workflow header {display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap}
+.bihr-workflow progress {width:100%;accent-color:var(--bihr-teal)}
+.bihr-workflow #b3-error {color:#b32d2e}
+.bihr-workflow [hidden] {display:none!important}

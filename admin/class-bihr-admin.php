@@ -147,6 +147,9 @@ class BihrWI_Admin {
         add_filter( 'admin_body_class', static function( $classes ) {
             return $classes . ' bihr-workspace ';
         } );
+        if ( 'bihr-dashboard' === ( $_GET['page'] ?? '' ) ) {
+            wp_enqueue_script( 'bihr-workflow', BIHRWI_PLUGIN_URL . 'admin/js/workflow.js', array(), BIHRWI_VERSION, true );
+        }
         wp_enqueue_style( 'bihr-tasks', BIHRWI_PLUGIN_URL . 'admin/css/tasks.css', array( 'bihr-admin-css' ), BIHRWI_VERSION );
         wp_enqueue_script( 'bihr-tasks', BIHRWI_PLUGIN_URL . 'admin/js/tasks.js', array( 'bihr-progress-js' ), BIHRWI_VERSION, true );
 
@@ -316,10 +319,6 @@ class BihrWI_Admin {
     }
 
     public function render_dashboard_page() {
-        if ( ! isset( $_GET['classic'] ) ) {
-            BihrWI_Console::render();
-            return;
-        }
         include BIHRWI_PLUGIN_DIR . 'admin/views/dashboard-page.php';
     }
 

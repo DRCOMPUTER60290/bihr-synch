@@ -35,16 +35,14 @@ BihrWI_Workflow::tick( 'start' );
 BihrWI_Workflow::tick( 'stop' );
 bihr_check( ! wp_next_scheduled( BihrWI_Workflow::HOOK ), 'Arrêt v3' );
 require_once ABSPATH . 'wp-admin/includes/plugin.php';
-require_once BIHRWI_PLUGIN_DIR . 'admin/class-bihr-console.php';
 global $submenu;
 $test_admin->register_menus();
-BihrWI_Console::menus();
-bihr_check( array_keys( BihrWI_Console::PAGES ) === array_slice( wp_list_pluck( $submenu['bihr-dashboard'], 2 ), 0, 5 ), 'Menu simplifié' );
-foreach ( array( 'bihr-dashboard' => 'Synchroniser maintenant', 'bihr-catalogue' => 'BIHR-NEW', 'bihr-sync' => 'Diagnostic WP-Cron', 'bihr-settings' => 'bihr-products' ) as $slug => $expected ) {
-    $_GET['page'] = $slug;
-    ob_start();
-    BihrWI_Console::render();
-    $html = ob_get_clean();
-    bihr_check( false !== strpos( $html, $expected ), $slug );
+$pages = wp_list_pluck( $submenu['bihr-dashboard'], 2 );
+bihr_check( ! array_diff( array( 'bihr-auth', 'bihr-products', 'bihr-imported-products', 'bihr-orders', 'bihr-margins', 'bihr-wpcron' ), $pages ), 'Menu classique' );
+ob_start();
+$test_admin->render_dashboard_page();
+$html = ob_get_clean();
+foreach ( array( 'bihr_beginner_mode', 'bihr-activity', 'Synchronisation rapide', 'Synchroniser maintenant' ) as $expected ) {
+    bihr_check( false !== strpos( $html, $expected ), $expected );
 }
 update_option( 'blogname', 'Tests BIHR OK' );

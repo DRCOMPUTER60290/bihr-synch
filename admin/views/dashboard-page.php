@@ -56,6 +56,7 @@ $synced_products = (int) get_option( 'bihrwi_synced_products_count', 0 );
     <?php endif; ?>
 
     <?php include BIHRWI_PLUGIN_DIR . 'admin/views/tasks.php'; ?>
+    <?php include BIHRWI_PLUGIN_DIR . 'admin/views/workflow.php'; ?>
 
     <!-- Bienvenue pour nouveaux utilisateurs -->
     <?php if ( ! $is_authenticated ) : ?>
